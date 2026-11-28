@@ -222,8 +222,9 @@ function DataWorkspaceGrid({
 
 // 异步补齐总行数时仅 document.total 变化，此时无需重绘整张表格。
 // 只比较真正影响表格内容的字段，避免宽表被整块重建。
+// 注意：不能因为 document 引用相同就直接跳过渲染——行勾选状态
+// （selectedRowKeys）是独立 props，数据文档不变时也必须响应。
 export default memo(DataWorkspaceGrid, (prev, next) => {
-  if (prev.document === next.document) return true
   const a = prev.document
   const b = next.document
   return (
