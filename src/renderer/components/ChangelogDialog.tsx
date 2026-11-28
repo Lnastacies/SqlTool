@@ -16,6 +16,17 @@ interface ChangelogDialogProps {
 // 版本更新记录数据（最新版本排在最前）
 const CHANGELOG_VERSIONS: ChangelogItem[] = [
   {
+    version: 'v1.1.8',
+    date: '2026-11-29',
+    changes: [
+      '新增：还原大型备份文件不再受 1 GB 限制，改为流式读取、边读边还原，GB 级 SQL 与压缩备份也能正常导入',
+      '修复：还原过程中部分 SQL 执行失败时不再提示「还原成功」，会明确显示成功与失败条数',
+      '修复：还原、导入等任务执行期间再次点击连接（或展开、选中连接节点）不再中断正在执行的任务',
+      '优化：空数据库导入文件数据时给出明确引导，提示先创建表，或使用「备份 → 还原」直接导入整库',
+      '优化：SQL 文件编辑器单文件上限由 5 MB 提升到 16 MB，超出时提示改用备份还原或命令行执行',
+    ],
+  },
+  {
     version: 'v1.1.7',
     date: '2026-11-29',
     changes: [
@@ -124,7 +135,7 @@ const CHANGELOG_VERSIONS: ChangelogItem[] = [
 ]
 
 // 兜底版本号（IPC 获取失败时使用），需与 package.json 版本保持一致
-const FALLBACK_VERSION = 'v1.1.7'
+const FALLBACK_VERSION = 'v1.1.8'
 
 function ChangelogDialog({ open, currentVersion, onClose }: ChangelogDialogProps) {
   // 运行时版本号：优先使用外部传入，否则从主进程拉取 package.json 版本
