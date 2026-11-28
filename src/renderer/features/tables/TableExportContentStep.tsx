@@ -39,7 +39,8 @@ export default function TableExportContentStep({
         size="small"
         rowKey="name"
         pagination={false}
-        scroll={{ y: 380 }}
+        // 矮窗口下按视口收缩表格高度，保证底部按钮仍在可视区
+        scroll={{ y: 'max(140px, min(380px, calc(100vh - 400px)))' }}
         dataSource={objects}
         rowSelection={{
           selectedRowKeys: selectedNames,
@@ -77,12 +78,13 @@ export default function TableExportContentStep({
                 )
               }
               return (
-                <Space size={6} style={{ width: '100%' }}>
+                // 窄窗口下允许换行：Select 与“全选/清空”不再挤出单元格
+                <Space size={6} wrap style={{ width: '100%' }}>
                   <Select
                     mode="multiple"
                     size="small"
                     maxTagCount="responsive"
-                    style={{ flex: 1, minWidth: 200 }}
+                    style={{ flex: '1 1 160px', minWidth: 140 }}
                     disabled={isDisabled}
                     value={current}
                     placeholder="选择导出字段"

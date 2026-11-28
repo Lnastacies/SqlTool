@@ -2284,6 +2284,41 @@
 
 .table-export-modal .ant-modal-body {
   padding-top: 10px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 内容区自适应高度：窗口变矮时整体限高，表头/按钮固定，内容在 body 内滚动 */
+.table-export-modal .ant-modal-content {
+  display: flex;
+  /* 预留顶部偏移与 antd 弹窗自带的底部 24px 内边距，确保整个弹窗不超出视口 */
+  max-height: calc(100vh - 56px);
+  flex-direction: column;
+}
+
+.table-export-modal .ant-modal-header,
+.table-export-modal .ant-modal-footer {
+  flex: 0 0 auto;
+}
+
+/* 矮窗口（1024×768 及高 DPI 缩放后）上移弹窗并取消固定最小高度，避免底部按钮被裁掉 */
+@media (max-height: 820px) {
+  .table-export-modal {
+    top: 16px !important;
+  }
+
+  .table-export-content,
+  .table-export-format-step,
+  .table-export-review {
+    min-height: 0;
+  }
+}
+
+/* 步骤条与内容之间固定留白，三步保持一致 */
+.table-export-modal .ant-steps {
+  margin-bottom: 14px;
 }
 
 .table-export-modal .ant-alert {
@@ -2295,7 +2330,9 @@
 .table-export-content {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
+  /* 三步内容区统一最小高度，切换步骤时弹窗不再忽高忽低 */
+  min-height: 461px;
 }
 
 .table-export-content .ant-table-wrapper {
@@ -2305,8 +2342,8 @@
 
 .table-export-content__summary {
   display: flex;
-  height: 26px;
-  padding: 0 8px;
+  height: 30px;
+  padding: 0 10px;
   align-items: center;
   background: var(--surface-muted);
   border: 1px solid var(--border-soft);
@@ -2319,13 +2356,14 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-height: 461px;
 }
 
 .table-export__formats {
   display: grid;
   margin-top: 4px;
   grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
+  gap: 8px;
 }
 
 .table-export__formats .ant-radio-button-wrapper {
@@ -2392,7 +2430,7 @@
 }
 
 .table-export__format-config {
-  padding: 8px 10px;
+  padding: 10px 12px;
   background: var(--surface-muted);
   border: 1px solid var(--border-soft);
   border-radius: 2px;
@@ -2400,7 +2438,7 @@
 
 .table-export__format-config-title {
   display: block;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
   font-size: 12px;
 }
 
@@ -2411,21 +2449,25 @@
   grid-template-columns: repeat(2, 1fr);
 }
 
-.table-export-options > label {
+/* 只作用于“标签在上、控件在下”的字段项；复选框本身就是 label，不能被改成纵向堆叠 */
+.table-export-options > label:not(.ant-checkbox-wrapper):not(.ant-radio-wrapper) {
   display: flex;
   flex-direction: column;
   gap: 3px;
   font-size: 12px;
 }
 
-.table-export-options > label > span {
+.table-export-options > label:not(.ant-checkbox-wrapper):not(.ant-radio-wrapper) > span {
   color: var(--text-muted);
   font-size: 11px;
 }
 
+/* 单独成行的复选框：保持横向排布，复选框紧跟文字 */
 .table-export-options > .ant-checkbox-wrapper {
   grid-column: 1 / -1;
   margin: 0;
+  align-items: center;
+  flex-direction: row;
   font-size: 12px;
 }
 
@@ -2433,17 +2475,24 @@
 .table-export-review {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+  min-height: 461px;
 }
 
+/* 与第一步的汇总条统一：同样的高度、内边距与字号 */
 .table-export-review__stats {
   display: flex;
-  height: 36px;
-  padding: 0 12px;
+  height: 30px;
+  padding: 0 10px;
   align-items: center;
   background: var(--surface-muted);
   border: 1px solid var(--border-soft);
   border-radius: 2px;
+  font-size: 12px;
+}
+
+.table-export-review__stats .ant-typography {
+  font-size: 12px;
 }
 
 .table-export-review__stat {

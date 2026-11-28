@@ -69,7 +69,8 @@ export default function TableExportReviewStep({
         size="small"
         rowKey={record => `${record.objectType}:${record.name}`}
         pagination={false}
-        scroll={{ y: 300 }}
+        // 矮窗口下按视口收缩表格高度，保证底部按钮仍在可视区
+        scroll={{ y: 'max(100px, min(300px, calc(100vh - 480px)))' }}
         dataSource={objects}
         columns={[
           {

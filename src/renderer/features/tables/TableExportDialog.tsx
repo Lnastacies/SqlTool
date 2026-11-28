@@ -156,7 +156,7 @@ export default function TableExportDialog({
       onCancel={onCancel}
       maskClosable={false}
       keyboard={!exporting}
-      destroyOnClose
+      destroyOnHidden
       className="table-export-modal"
     >
       <Steps

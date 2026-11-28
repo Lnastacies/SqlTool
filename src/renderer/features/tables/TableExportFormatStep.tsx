@@ -14,6 +14,17 @@ import TableExportFormatOptions from './TableExportFormatOptions'
 
 const { Text } = Typography
 
+/** 配置区标题沿用卡片上的展示名，避免出现 XLSX 这类与卡片不一致的写法 */
+const FORMAT_LABELS: Record<TableExportFormat, string> = {
+  csv: 'CSV',
+  txt: 'TXT',
+  xlsx: 'Excel',
+  json: 'JSON',
+  xml: 'XML',
+  sql: 'SQL',
+  html: 'HTML',
+}
+
 interface TableExportFormatStepProps {
   value: Omit<TableExportOptions, 'columns'>
   onChange: (value: Omit<TableExportOptions, 'columns'>) => void
@@ -64,7 +75,7 @@ export default function TableExportFormatStep({
       {/* 格式选项紧跟所选格式下方，视觉一体 */}
       <div className="table-export__format-config">
         <Text type="secondary" className="table-export__format-config-title">
-          {value.format.toUpperCase()} 格式选项
+          {FORMAT_LABELS[value.format]} 格式选项
         </Text>
         <TableExportFormatOptions value={value} onChange={onChange} />
       </div>
