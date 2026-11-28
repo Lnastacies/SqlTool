@@ -16,6 +16,20 @@ interface ChangelogDialogProps {
 // 版本更新记录数据（最新版本排在最前）
 const CHANGELOG_VERSIONS: ChangelogItem[] = [
   {
+    version: 'v1.1.5',
+    date: '2026-11-28',
+    changes: [
+      '新增：双击表在右侧以新标签页打开表数据，表清单作为常驻标签保留，切换后搜索、筛选与滚动位置不丢失',
+      '新增：标签栏支持鼠标滚轮横向滚动，标签较多时可快速切换，同时保留「更多」下拉作为兜底',
+      '新增：表清单支持批量删除、批量清空与批量导出，选中后显示批量操作区，删除与清空需二次确认并列出影响表名',
+      '增强：批量操作逐表执行并显示进度，单表失败不中断整体，完成后汇总成功/失败数量与失败原因',
+      '修复：MySQL、PostgreSQL 连接失效后关闭时的异常处理，断开连接不再因底层连接已断开而报错',
+      '修复：连接测试完成后清理连接的异常可能覆盖测试结果，现优先返回真实测试结论',
+      '增强：TDSQL 分布式表设计与实例监控体验完善，分表配置与监控面板展示更清晰',
+      '增强：数据库备份导出改为流式处理，降低大库备份过程中的内存占用',
+    ],
+  },
+  {
     version: 'v1.1.4',
     date: '2026-10-13',
     changes: [
@@ -90,7 +104,7 @@ const CHANGELOG_VERSIONS: ChangelogItem[] = [
 ]
 
 // 兜底版本号（IPC 获取失败时使用），需与 package.json 版本保持一致
-const FALLBACK_VERSION = 'v1.1.4'
+const FALLBACK_VERSION = 'v1.1.5'
 
 function ChangelogDialog({ open, currentVersion, onClose }: ChangelogDialogProps) {
   // 运行时版本号：优先使用外部传入，否则从主进程拉取 package.json 版本

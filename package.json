@@ -1,6 +1,6 @@
 {
   "name": "sqltool",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "description": "数据库管理工具，支持 MySQL、PostgreSQL、SQL Server、SQLite、TDSQL等数据库",
   "author": {
     "company": "北京先进数通信息技术股份公司",
