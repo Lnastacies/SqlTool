@@ -271,9 +271,23 @@ export class ConnectionManager {
 
     try {
       if (this.connections.has(connData.id)) {
+        const existing = this.connections.get(connData.id)!
+        // 幂等复用：UI 的树节点展开/选中、双击等重复触发 connect 时，
+        // 不能无条件关闭已存在的会话——大备份还原、批量导入等长任务
+        // 在开始时已持有该连接快照，重建会话会让任务在后续语句上
+        // 报 "Can't add new command when connection is in closed state"。
+        // 因此先探活：可用则直接复用，只有明确失效才断开重建。
+        const alive = await this.isActiveConnectionAlive(connData.id, existing)
+        if (alive) {
+          logger.info(
+            'ConnectionManager',
+            `连接已存在且可用，复用现有会话: ${connData.name}, ID: ${connData.id}`,
+          )
+          return { success: true, message: '连接成功' }
+        }
         logger.info(
           'ConnectionManager',
-          `连接已存在，先关闭旧会话: ${connData.name}, ID: ${connData.id}`,
+          `连接已存在但探活失败，先关闭旧会话后重建: ${connData.name}, ID: ${connData.id}`,
         )
         // 当前正处于建连流程内部，等待自身会死锁，因此跳过等待进行中的建连
         await this.disconnect(connData.id, false)
@@ -296,6 +310,56 @@ export class ConnectionManager {
       const duration = Date.now() - startTime
       logger.error('ConnectionManager', `连接建立失败: ${connData.name}, 错误: ${error.message}, 耗时: ${duration}ms`, error)
       return { success: false, message: error.message }
+    }
+  }
+
+  /**
+   * 探活已注册连接：复用同一会话执行 SELECT 1。
+   * 探活查询会排在正在执行的长任务（备份还原/批量导入）之后，
+   * 因此超时并不能证明连接已失效，按「可用」处理，避免误杀进行中的任务；
+   * 只有明确返回失败或抛错才判定为失效。
+   */
+  private async isActiveConnectionAlive(
+    connId: string,
+    activeConn: ActiveConnection,
+  ): Promise<boolean> {
+    // PostgreSQL 的数据库由会话决定，其余数据库传当前库以便 MySQL 执行 USE
+    const database = activeConn.connData.type === 'PostgreSQL'
+      ? ''
+      : activeConn.connData.database || ''
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const probe = activeConn.adapter.executeSQL(
+        activeConn.connection,
+        database,
+        'SELECT 1',
+      )
+      const timeout = new Promise<null>(resolve => {
+        timer = setTimeout(() => resolve(null), 2000)
+      })
+      const result = await Promise.race([probe, timeout])
+      if (!result) {
+        logger.info(
+          'ConnectionManager',
+          `连接探活超时（可能正在执行长任务），按可用处理: ID=${connId}`,
+        )
+        return true
+      }
+      if (!result.success) {
+        logger.warn(
+          'ConnectionManager',
+          `连接探活失败，判定连接已失效: ID=${connId}, 原因=${result.message}`,
+        )
+      }
+      return result.success
+    } catch (error) {
+      logger.warn(
+        'ConnectionManager',
+        `连接探活异常，判定连接已失效: ID=${connId}, 原因=${(error as Error)?.message || String(error)}`,
+      )
+      return false
+    } finally {
+      if (timer) clearTimeout(timer)
     }
   }
 
