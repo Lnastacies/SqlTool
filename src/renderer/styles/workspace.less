@@ -2329,7 +2329,7 @@
 }
 
 .table-export__formats .ant-radio-button-wrapper {
-  display: grid;
+  display: flex;
   height: 64px;
   padding: 8px 10px;
   color: var(--text);
@@ -2337,7 +2337,19 @@
   border: 1px solid var(--border) !important;
   border-radius: 2px !important;
   box-shadow: none !important;
-  grid-template-columns: 22px 1fr;
+  align-items: center;
+}
+
+/*
+ * antd 会把 Radio.Button 的内容再包一层 .ant-radio-button-label，
+ * 图标/标题/说明不是 label 的直接子元素；两列栅格必须落在这一层，
+ * 否则唯一的在流子元素会被放进 22px 的第一列，标题被逐字折行、内容溢出卡片。
+ */
+.table-export__formats .ant-radio-button-label {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: 22px minmax(0, 1fr);
   grid-template-rows: auto auto;
   align-items: center;
   gap: 2px 6px;
@@ -2355,16 +2367,22 @@
 
 .table-export__format-icon {
   grid-row: 1 / 3;
+  grid-column: 1;
   color: var(--primary);
   font-size: 18px;
 }
 
 .table-export__formats strong {
+  grid-column: 2;
   font-size: 12px;
   line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .table-export__formats small {
+  grid-column: 2;
   color: var(--text-muted);
   font-size: 11px;
   line-height: 1.3;
