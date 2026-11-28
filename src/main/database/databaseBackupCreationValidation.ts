@@ -3,8 +3,6 @@ import { logger } from '../logger'
 import type { CreateDatabaseBackupRequest } from './databaseBackupTypes'
 import type { DatabaseModel } from './databaseManagementTypes'
 
-const MAX_RESTORABLE_BACKUP_BYTES = 1024 * 1024 * 1024
-
 function uniqueNames(values: unknown): string[] {
   if (!Array.isArray(values)) return []
   return [...new Set(values.flatMap(value => (
@@ -71,9 +69,6 @@ export async function validateGeneratedBackup(
   const stat = await fs.stat(filePath)
   if (!stat.isFile() || stat.size === 0) {
     throw new Error('生成的备份文件为空')
-  }
-  if (stat.size > MAX_RESTORABLE_BACKUP_BYTES) {
-    throw new Error('备份文件超过 1 GB，当前版本无法安全还原')
   }
 
   const handle = await fs.open(filePath, 'r')

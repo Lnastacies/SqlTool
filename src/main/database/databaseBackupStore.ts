@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'crypto'
 import { createReadStream, createWriteStream, promises as fs } from 'fs'
 import path from 'path'
+import { Writable } from 'stream'
 import { pipeline } from 'stream/promises'
 import { createGunzip, createGzip } from 'zlib'
 import { logger } from '../logger'
@@ -17,8 +18,6 @@ interface BackupDestination {
   filePath: string
   metadataPath: string
 }
-
-const MAX_BACKUP_BYTES = 1024 * 1024 * 1024
 
 async function fileSha256(filePath: string): Promise<string> {
   const hash = createHash('sha256')
@@ -247,32 +246,27 @@ export class DatabaseBackupStore {
     }
   }
 
-  async readSql(filePath: string): Promise<string> {
-    const stat = await fs.stat(filePath)
-    if (!stat.isFile()) throw new Error('选择的备份路径不是文件')
-    if (stat.size > MAX_BACKUP_BYTES) {
-      throw new Error('备份文件不能超过 1 GB')
-    }
-    const content = await fs.readFile(filePath)
-    const sql = filePath.toLowerCase().endsWith('.gz')
-      ? await new Promise<Buffer>((resolve, reject) => {
-        const chunks: Buffer[] = []
-        const stream = createGunzip()
-        let total = 0
-        stream.on('data', chunk => {
-          total += chunk.length
-          if (total > MAX_BACKUP_BYTES) {
-            stream.destroy(new Error('解压后的备份文件不能超过 1 GB'))
-            return
-          }
-          chunks.push(Buffer.from(chunk))
-        })
-        stream.on('error', reject)
-        stream.on('end', () => resolve(Buffer.concat(chunks)))
-        stream.end(content)
-      })
-      : content
-    return sql.toString('utf8').replace(/^\uFEFF/, '')
+  /** 流式复制备份 SQL（.gz 自动解压），避免大文件整份读入内存 */
+  async copySqlTo(sourcePath: string, targetPath: string): Promise<void> {
+    const input = createReadStream(sourcePath)
+    const stream = sourcePath.toLowerCase().endsWith('.gz')
+      ? input.pipe(createGunzip())
+      : input
+    await pipeline(stream, createWriteStream(targetPath))
+  }
+
+  /** 流式扫描备份 SQL 以验证可读性（含 gzip 完整性），不占用大块内存 */
+  async scanSql(filePath: string): Promise<void> {
+    const input = createReadStream(filePath)
+    const stream = filePath.toLowerCase().endsWith('.gz')
+      ? input.pipe(createGunzip())
+      : input
+    const sink = new Writable({
+      write(_chunk, _encoding, callback) {
+        callback()
+      },
+    })
+    await pipeline(stream, sink)
   }
 
   async compress(sourcePath: string, outputPath: string): Promise<void> {

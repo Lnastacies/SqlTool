@@ -27,7 +27,24 @@ const {
 const {
   backupTimestampToken,
 } = require('../dist/main/database/databaseBackupFileName')
+const {
+  SqlScriptSplitter,
+} = require('../dist/main/database/databaseBackupScriptParser')
 Module._load = originalLoad
+
+// 用字符串构造流式 SQL 源，保持与真实文件读取时执行器入参一致
+function stringSource(sql) {
+  const splitter = new SqlScriptSplitter()
+  const statements = [...splitter.push(sql), ...splitter.flush()]
+  return {
+    head: sql.slice(0, 8192),
+    totalBytes: Buffer.byteLength(sql),
+    bytesRead: () => Buffer.byteLength(sql),
+    statements: (async function* generate() {
+      yield* statements
+    })(),
+  }
+}
 
 function sqliteActive(execute) {
   return {
@@ -114,7 +131,10 @@ async function testCreateVerifyAndDelete(tempDirectory) {
   const records = await store.list('sqlite-local', 'main')
   assert.equal(records.length, 1)
   await store.verify(records[0])
-  const sql = await store.readSql(records[0].filePath)
+  // 读取逻辑改为流式提取，测试同样走 copySqlTo 后再比对内容
+  const extractedPath = path.join(tempDirectory, 'extracted.sql')
+  await store.copySqlTo(records[0].filePath, extractedPath)
+  const sql = await fs.promises.readFile(extractedPath, 'utf8')
   assert.match(sql, /CREATE TABLE "account"/)
   assert.match(sql, /中文数据/)
 
@@ -149,13 +169,13 @@ async function testRestoreTransactions() {
     }),
     'main',
     'success.sql',
-    [
+    stringSource([
       '-- 类型: SQLite',
       'PRAGMA foreign_keys = OFF;',
       'CREATE TABLE "sample" ("id" INTEGER);',
       'INSERT INTO "sample" VALUES (1);',
       'PRAGMA foreign_keys = ON;',
-    ].join('\n'),
+    ].join('\n')),
     {
       operationId: 'restore-success',
       continueOnError: false,
@@ -183,7 +203,7 @@ async function testRestoreTransactions() {
       }),
       'main',
       'failure.sql',
-      '-- 类型: SQLite\nCREATE TABLE test(id INTEGER);\nBROKEN SQL;',
+      stringSource('-- 类型: SQLite\nCREATE TABLE test(id INTEGER);\nBROKEN SQL;'),
       {
         operationId: 'restore-failure',
         continueOnError: false,
@@ -207,12 +227,12 @@ async function testRestoreTransactions() {
     }),
     'main',
     'continue.sql',
-    [
+    stringSource([
       '-- 类型: SQLite',
       'CREATE TABLE first_table(id INTEGER);',
       'BROKEN SQL;',
       'CREATE TABLE last_table(id INTEGER);',
-    ].join('\n'),
+    ].join('\n')),
     {
       operationId: 'restore-continue',
       continueOnError: true,

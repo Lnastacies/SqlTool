@@ -8,6 +8,10 @@ import {
   type CreateBackupContext,
 } from './databaseBackupCreationService'
 import { executeDatabaseBackupRestore } from './databaseBackupRestoreExecutor'
+import {
+  openBackupSqlSource,
+  type BackupSqlSource,
+} from './databaseBackupSqlStream'
 import { DatabaseBackupStore } from './databaseBackupStore'
 import type {
   CreateDatabaseBackupResult,
@@ -70,7 +74,7 @@ export class DatabaseBackupService {
       }
     }
     const filePath = typeof selected === 'string' ? selected : selected.filePath
-    let sql: string
+    let source: BackupSqlSource
     try {
       report({
         operationId: request.operationId,
@@ -86,7 +90,8 @@ export class DatabaseBackupService {
           `托管备份完整性校验通过: 数据库=${database}, 文件=${selected.fileName}`,
         )
       }
-      sql = await this.store.readSql(filePath)
+      // 改为流式读取：超过 1GB 的备份无法整份读入内存（V8 字符串长度上限）
+      source = await openBackupSqlSource(filePath)
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
       report({
@@ -102,7 +107,7 @@ export class DatabaseBackupService {
       active,
       database,
       path.basename(filePath),
-      sql,
+      source,
       request,
       report,
     )
@@ -131,7 +136,6 @@ export class DatabaseBackupService {
     if (typeof selected !== 'string') {
       await this.store.verify(selected)
     }
-    const sql = await this.store.readSql(sourcePath)
     const defaultName = path.basename(sourcePath).replace(/\.sql\.gz$/i, '.sql')
     const target = await dialog.showSaveDialog({
       title: '提取备份 SQL',
@@ -145,7 +149,7 @@ export class DatabaseBackupService {
       )
       return { cancelled: true }
     }
-    await fs.writeFile(target.filePath, sql, 'utf8')
+    await this.store.copySqlTo(sourcePath, target.filePath)
     logger.info(
       'DatabaseBackup',
       `备份 SQL 提取完成: 源=${path.basename(sourcePath)}, 目标=${path.basename(target.filePath)}`,
@@ -201,7 +205,7 @@ export class DatabaseBackupService {
       `开始校验托管备份: 数据库=${database}, 文件=${record.fileName}`,
     )
     await this.store.verify(record)
-    await this.store.readSql(record.filePath)
+    await this.store.scanSql(record.filePath)
     logger.info(
       'DatabaseBackup',
       `托管备份校验完成: 数据库=${database}, 文件=${record.fileName}`,

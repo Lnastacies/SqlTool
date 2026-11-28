@@ -5,7 +5,7 @@ import type {
   RestoreDatabaseBackupRequest,
   RestoreDatabaseBackupResult,
 } from './databaseBackupTypes'
-import { splitSqlScript } from './databaseBackupScriptParser'
+import type { BackupSqlSource } from './databaseBackupSqlStream'
 
 function backupDatabaseType(sql: string): string {
   return sql.match(/^-- 类型:\s*(.+)$/mi)?.[1]?.trim() || ''
@@ -127,60 +127,49 @@ export async function executeDatabaseBackupRestore(
   active: ActiveConnection,
   database: string,
   fileName: string,
-  sql: string,
+  source: BackupSqlSource,
   request: RestoreDatabaseBackupRequest,
   report: DatabaseBackupProgressReporter,
 ): Promise<RestoreDatabaseBackupResult> {
-  const sourceType = backupDatabaseType(sql)
+  const sourceType = backupDatabaseType(source.head)
   if (sourceType && sourceType !== active.connData.type) {
     throw new Error(
       `备份类型为 ${sourceType}，不能还原到 ${active.connData.type} 数据库`,
     )
   }
-  const parsedStatements = splitSqlScript(sql)
-  const executableStatements = parsedStatements.filter(
-    statement => !isManagedForeignKeyStatement(statement),
-  )
-  // 跳过 mysqldump 的 GTID/日志开关等记账语句，避免导入在文件头就中断
-  const skippedHousekeeping = executableStatements.filter(
-    isMysqlDumpHousekeepingStatement,
-  )
-  const statements = executableStatements.filter(
-    statement => !isMysqlDumpHousekeepingStatement(statement),
-  )
-  if (statements.length === 0) throw new Error('备份文件中没有可执行 SQL')
+  // 大文件改为流式解析后无法预先扫描全文，用文件头判断脚本是否自带事务控制
   const useTransaction = request.useTransaction !== false
     && !request.continueOnError
     && active.connData.type !== 'MySQL'
-    && !scriptControlsTransaction(statements)
+    && !scriptControlsTransaction([source.head])
 
   logger.info(
     'DatabaseBackup',
-    `开始还原备份: 数据库=${database}, 文件=${fileName}, 语句=${statements.length}, 托管外键语句=${parsedStatements.length - statements.length - skippedHousekeeping.length}, 跳过兼容语句=${skippedHousekeeping.length}, 遇错继续=${request.continueOnError}, 事务=${useTransaction}`,
+    `开始还原备份（流式）: 数据库=${database}, 文件=${fileName}, 大小=${source.totalBytes}, 遇错继续=${request.continueOnError}, 事务=${useTransaction}`,
   )
-  if (skippedHousekeeping.length > 0) {
-    // 记录跳过明细，便于确认 GTID 之类的语句确实被忽略而不是执行失败
-    logger.info(
-      'DatabaseBackup',
-      `已跳过 mysqldump 兼容语句: 数据库=${database}, 数量=${skippedHousekeeping.length}, 样例=${executableSql(skippedHousekeeping[0]).slice(0, 120).replace(/\s+/g, ' ')}`,
-    )
-  }
   report({
     operationId: request.operationId,
     phase: 'restore',
     percent: 2,
     level: 'info',
-    message: skippedHousekeeping.length > 0
-      ? `已解析 ${statements.length} 条 SQL（跳过 ${skippedHousekeeping.length} 条 mysqldump 兼容语句），开始还原`
-      : `已解析 ${statements.length} 条 SQL，开始还原`,
+    message: '正在流式读取并执行备份 SQL',
   })
 
   let completedStatements = 0
   let failedStatements = 0
+  let skippedHousekeeping = 0
+  let managedForeignKeys = 0
+  let processedStatements = 0
+  let firstSkippedSample = ''
   let transactionStarted = false
   let contextPrepared = false
   const pendingIdentityInsert = new Map<string, string>()
-  const reportInterval = Math.max(1, Math.floor(statements.length / 100))
+  // 流式读取时总语句数未知，进度按已读字节占比估算
+  const progressPercent = () => {
+    if (source.totalBytes <= 0) return 50
+    const ratio = Math.min(1, source.bytesRead() / source.totalBytes)
+    return Math.min(95, 2 + Math.round(ratio * 93))
+  }
   try {
     await prepareDatabaseContext(active, database)
     contextPrepared = true
@@ -213,7 +202,19 @@ export async function executeDatabaseBackupRestore(
       transactionStarted = true
     }
 
-    for (const [index, statement] of statements.entries()) {
+    for await (const statement of source.statements) {
+      // 托管外键语句与 mysqldump 记账语句在执行前过滤，计数用于日志观测
+      if (isManagedForeignKeyStatement(statement)) {
+        managedForeignKeys += 1
+        continue
+      }
+      if (isMysqlDumpHousekeepingStatement(statement)) {
+        skippedHousekeeping += 1
+        if (!firstSkippedSample) firstSkippedSample = statement
+        continue
+      }
+      processedStatements += 1
+      const statementIndex = processedStatements
       const result = await active.adapter.executeSQL(
         active.connection,
         active.connData.type === 'PostgreSQL' ? '' : database,
@@ -223,14 +224,14 @@ export async function executeDatabaseBackupRestore(
         failedStatements += 1
         logger.error(
           'DatabaseBackup',
-          `还原 SQL 执行失败: 数据库=${database}, 序号=${index + 1}/${statements.length}, 原因=${result.message}`,
+          `还原 SQL 执行失败: 数据库=${database}, 序号=${statementIndex}, 原因=${result.message}`,
         )
         report({
           operationId: request.operationId,
           phase: 'restore',
-          percent: 5 + Math.round(((index + 1) / statements.length) * 90),
+          percent: progressPercent(),
           level: 'error',
-          message: `第 ${index + 1} 条 SQL 执行失败：${result.message}`,
+          message: `第 ${statementIndex} 条 SQL 执行失败：${result.message}`,
         })
         if (!request.continueOnError) throw new Error(result.message)
       } else {
@@ -245,15 +246,23 @@ export async function executeDatabaseBackupRestore(
           pendingIdentityInsert.delete(identityState.key)
         }
       }
-      if ((index + 1) % reportInterval === 0 || index === statements.length - 1) {
+      // 大文件语句数多，按 200 条汇报一次，避免进度事件本身拖慢还原
+      if (statementIndex % 200 === 0) {
         report({
           operationId: request.operationId,
           phase: 'restore',
-          percent: 5 + Math.round(((index + 1) / statements.length) * 90),
+          percent: progressPercent(),
           level: 'info',
-          message: `还原进度 ${index + 1}/${statements.length}`,
+          message: `还原进度 ${statementIndex} 条`,
         })
       }
+    }
+    if (processedStatements === 0) throw new Error('备份文件中没有可执行 SQL')
+    if (skippedHousekeeping > 0) {
+      logger.info(
+        'DatabaseBackup',
+        `已跳过 mysqldump 兼容语句: 数据库=${database}, 数量=${skippedHousekeeping}, 样例=${executableSql(firstSkippedSample).slice(0, 120).replace(/\s+/g, ' ')}`,
+      )
     }
     if (transactionStarted) {
       await executeControlSql(
@@ -347,7 +356,7 @@ export async function executeDatabaseBackupRestore(
 
   logger.info(
     'DatabaseBackup',
-    `备份还原完成: 数据库=${database}, 成功=${completedStatements}, 失败=${failedStatements}, 跳过兼容语句=${skippedHousekeeping.length}`,
+    `备份还原完成: 数据库=${database}, 语句=${processedStatements}, 成功=${completedStatements}, 失败=${failedStatements}, 跳过兼容语句=${skippedHousekeeping}, 托管外键语句=${managedForeignKeys}`,
   )
   report({
     operationId: request.operationId,
@@ -359,7 +368,7 @@ export async function executeDatabaseBackupRestore(
   return {
     cancelled: false,
     fileName,
-    statementCount: statements.length,
+    statementCount: processedStatements,
     completedStatements,
     failedStatements,
   }
