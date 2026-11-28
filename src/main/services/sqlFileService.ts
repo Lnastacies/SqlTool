@@ -7,9 +7,25 @@ import {
   type RecentSqlFile,
 } from './recentSqlFileStore'
 
-const MAX_SQL_FILE_SIZE = 5 * 1024 * 1024
+/**
+ * 编辑器单文件大小上限。
+ * 原 5 MB 过小，常见的 mysqldump 备份会被直接拒之门外；
+ * 但 Monaco 载入上百 MB 文本会卡死界面，因此放宽到 16 MB，
+ * 超过上限时给出"改用备份还原/命令行执行"的明确指引。
+ */
+const MAX_SQL_FILE_MB = 16
+const MAX_SQL_FILE_SIZE = MAX_SQL_FILE_MB * 1024 * 1024
 const MAX_OPEN_FILE_COUNT = 20
 const SQL_FILE_EXTENSIONS = new Set(['.sql', '.ddl', '.dml', '.txt'])
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+function oversizedFileMessage(size: number): string {
+  return `SQL 文件过大（${formatFileSize(size)}），编辑器最多打开 ${MAX_SQL_FILE_MB} MB；如需导入整库，请使用「备份 → 还原」，或用命令行执行该文件`
+}
 
 export interface OpenedSqlFile {
   filePath: string
@@ -162,9 +178,11 @@ export class SqlFileService {
     const stat = await fs.stat(filePath)
     if (!stat.isFile()) throw new Error('选择的路径不是文件')
     if (stat.size > MAX_SQL_FILE_SIZE) {
-      throw new Error(
-        `SQL 文件不能超过 5 MB: ${path.basename(filePath)}`,
+      logger.warn(
+        'SqlFile',
+        `拒绝打开超大 SQL 文件: 文件=${path.basename(filePath)}, 字节=${stat.size}, 上限=${MAX_SQL_FILE_SIZE}`,
       )
+      throw new Error(oversizedFileMessage(stat.size))
     }
 
     const content = (await fs.readFile(filePath, 'utf8')).replace(/^\uFEFF/, '')
@@ -181,8 +199,9 @@ export class SqlFileService {
 
   private validateContent(content: string): void {
     if (typeof content !== 'string') throw new Error('SQL 文件内容格式无效')
-    if (Buffer.byteLength(content, 'utf8') > MAX_SQL_FILE_SIZE) {
-      throw new Error('SQL 文件内容不能超过 5 MB')
+    const bytes = Buffer.byteLength(content, 'utf8')
+    if (bytes > MAX_SQL_FILE_SIZE) {
+      throw new Error(oversizedFileMessage(bytes))
     }
   }
 
