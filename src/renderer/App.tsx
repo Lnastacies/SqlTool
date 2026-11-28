@@ -338,6 +338,7 @@ declare global {
         connId: string,
         database: string,
         objectType: DatabaseExportObjectType,
+        names?: string[],
       ) => Promise<IPCResponse<TableExportObjectMetadata[]>>
       exportTableBatch: (
         connId: string,
@@ -593,6 +594,8 @@ interface TableExportDialogState {
   objects?: TableExportObjectMetadata[]
   initialSelection?: string[]
   exporting: boolean
+  /** 字段仍在后台分批加载（弹窗先展示，字段逐批补齐） */
+  fieldsLoading?: boolean
 }
 
 /** 表清单批量操作状态：确认 → 执行中 → 结果汇总 */
@@ -667,6 +670,8 @@ function App() {
     open: false,
     exporting: false,
   })
+  // 导出字段预取会话号：关闭或重新打开向导后，旧批次据此停止，避免后台继续空跑查询
+  const tableExportPrefetchRef = useRef(0)
   const [tableBatch, setTableBatch] = useState<TableBatchState | null>(null)
   const [objectTransferTarget, setObjectTransferTarget] =
     useState<DatabaseObjectTargetDialogValue>()
@@ -2569,38 +2574,124 @@ function App() {
     void window.logger.write(
       'info',
       'TableTransfer',
-      `加载导出向导对象: 连接=${connId}, 数据库=${database}, 类型=${objectType}, 预选=${initialSelection?.join(',') || '无'}`,
+      `开始打开导出向导: 连接=${connId}, 数据库=${database}, 类型=${objectType}, 预选=${initialSelection?.join(',') || '无'}`,
     )
-    const result = await window.database.getTableExportObjects(
-      connId,
-      database,
-      objectType,
-    )
-    if (!result.success || !result.data) {
+    // 第一步只取对象名（一次查询），让向导先显示；字段随后分批异步补齐，
+    // 避免像旧逻辑那样等整库所有表的元数据全部返回才弹窗。
+    const namesStartedAt = Date.now()
+    const nameResult = objectType === 'view'
+      ? await window.database.getViews(connId, database)
+      : await window.database.getTables(connId, database)
+    if (!nameResult.success || !nameResult.data) {
       throw new Error(
-        result.error?.detail
-        || result.error?.message
-        || '读取导出对象和字段失败',
+        nameResult.error?.detail
+        || nameResult.error?.message
+        || '读取导出对象失败',
       )
     }
-    if (result.data.length === 0) {
+    const names = nameResult.data.map(item => (
+      typeof item === 'string' ? item : (item as { name: string }).name
+    ))
+    if (names.length === 0) {
       throw new Error(objectType === 'view'
         ? '当前数据库中没有可导出的视图'
         : '当前数据库中没有可导出的表')
     }
+    void window.logger.write(
+      'info',
+      'TableTransfer',
+      `导出向导对象名加载完成: 数据库=${database}, 类型=${objectType}, 对象数=${names.length}, 耗时=${Date.now() - namesStartedAt}ms`,
+    )
+    // 开启新的预取会话：会话号变化后，上一次未跑完的批次会自行退出
+    const prefetchToken = tableExportPrefetchRef.current + 1
+    tableExportPrefetchRef.current = prefetchToken
+    // 先出弹窗：字段为空，界面立即可用，字段由后台逐批填入
     setTableExport({
       open: true,
       connId,
       database,
-      objects: result.data,
+      objects: names.map(name => ({ name, objectType, columns: [] })),
       initialSelection,
       exporting: false,
+      fieldsLoading: true,
     })
     void window.logger.write(
       'info',
       'TableTransfer',
-      `导出向导对象加载完成: 数据库=${database}, 类型=${objectType}, 对象数=${result.data.length}, 字段总数=${result.data.reduce((sum, item) => sum + item.columns.length, 0)}, 耗时=${Date.now() - startedAt}ms`,
+      `导出向导弹窗已打开: 数据库=${database}, 距点击=${Date.now() - startedAt}ms`,
     )
+
+    // 预选对象优先加载，随后按每批 8 个分批请求（主进程内部并发 4）
+    const preferred = (initialSelection || []).filter(name => names.includes(name))
+    const ordered = [
+      ...preferred,
+      ...names.filter(name => !preferred.includes(name)),
+    ]
+    const chunkSize = 8
+    let loaded = 0
+    let failed = 0
+    let interrupted = false
+    try {
+      for (let offset = 0; offset < ordered.length; offset += chunkSize) {
+        // 向导已关闭或已重新打开：停止后续批次，避免后台空跑查询
+        if (tableExportPrefetchRef.current !== prefetchToken) {
+          interrupted = true
+          break
+        }
+        const chunk = ordered.slice(offset, offset + chunkSize)
+        const chunkStartedAt = Date.now()
+        const result = await window.database.getTableExportObjects(
+          connId,
+          database,
+          objectType,
+          chunk,
+        )
+        if (!result.success || !result.data) {
+          failed += chunk.length
+          void window.logger.write(
+            'warn',
+            'TableTransfer',
+            `导出字段分批加载失败: 数据库=${database}, 批次=${offset / chunkSize + 1}, 数量=${chunk.length}, 原因=${result.error?.message || '未知错误'}`,
+          )
+          continue
+        }
+        const columnsByName = new Map(
+          result.data.map(item => [item.name, item.columns]),
+        )
+        loaded += result.data.length
+        // 弹窗已关闭时不再回写，避免无效渲染
+        setTableExport(previous => {
+          if (!previous.open || !previous.objects) return previous
+          return {
+            ...previous,
+            objects: previous.objects.map(item => (
+              columnsByName.has(item.name)
+                ? { ...item, columns: columnsByName.get(item.name) || [] }
+                : item
+            )),
+          }
+        })
+        void window.logger.write(
+          'info',
+          'TableTransfer',
+          `导出字段分批加载: 数据库=${database}, 批次=${offset / chunkSize + 1}, 数量=${result.data.length}, 累计=${loaded}/${ordered.length}, 耗时=${Date.now() - chunkStartedAt}ms`,
+        )
+      }
+    } finally {
+      // 中断时不改 fieldsLoading，避免给已重新打开的向导写入过期状态
+      if (!interrupted) {
+        setTableExport(previous => (
+          previous.open ? { ...previous, fieldsLoading: false } : previous
+        ))
+      }
+      void window.logger.write(
+        'info',
+        'TableTransfer',
+        interrupted
+          ? `导出字段预取中断: 数据库=${database}, 已加载=${loaded}/${ordered.length}, 耗时=${Date.now() - startedAt}ms`
+          : `导出字段预取完成: 数据库=${database}, 成功=${loaded}, 失败=${failed}, 总耗时=${Date.now() - startedAt}ms`,
+      )
+    }
   }
 
   const exportTableData = async (request: TableExportBatchRequest) => {
@@ -4372,8 +4463,11 @@ function App() {
             objects={tableExport.objects}
             initialSelection={tableExport.initialSelection}
             exporting={tableExport.exporting}
+            fieldsLoading={tableExport.fieldsLoading}
             onCancel={() => {
               if (!tableExport.exporting) {
+                // 关闭向导即作废当前预取会话，正在跑的批次不会再继续请求
+                tableExportPrefetchRef.current += 1
                 setTableExport({ open: false, exporting: false })
               }
             }}

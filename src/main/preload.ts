@@ -262,11 +262,13 @@ contextBridge.exposeInMainWorld('database', {
     connId: string,
     database: string,
     objectType: DatabaseExportObjectType,
+    names?: string[],
   ) => ipcRenderer.invoke(
     'database:getTableExportObjects',
     connId,
     database,
     objectType,
+    names,
   ),
   exportTableBatch: (
     connId: string,

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ReloadOutlined from '@ant-design/icons/ReloadOutlined'
 import SearchOutlined from '@ant-design/icons/SearchOutlined'
 import TableOutlined from '@ant-design/icons/TableOutlined'
@@ -75,6 +75,20 @@ export default function DatabaseTableOverview({
     if (!loading) pruneSelection(rows.map(row => row.name))
   }, [loading, rows, pruneSelection])
 
+  // 勾选链路可观测性：只在批量操作条出现/消失时写一次日志。
+  // 逐行勾选不写日志，避免每次点击都走 IPC 反而拖慢主线程。
+  const batchBarVisibleRef = useRef(false)
+  useEffect(() => {
+    const visible = selectedNames.length > 0
+    if (visible === batchBarVisibleRef.current) return
+    batchBarVisibleRef.current = visible
+    void window.logger.write(
+      'info',
+      'TableBatch',
+      `表清单批量操作条${visible ? '显示' : '隐藏'}: 数据库=${database}, 当前已选=${selectedNames.length}`,
+    )
+  }, [selectedNames.length, database])
+
   const filteredRows = useMemo(() => {
     const keyword = searchText.trim().toLocaleLowerCase()
     return keyword
@@ -82,7 +96,8 @@ export default function DatabaseTableOverview({
       : rows
   }, [rows, searchText])
 
-  const columns: ColumnsType<TableSummary> = [
+  // 列定义与渲染函数与选择状态无关，缓存后避免每次勾选都重建整张表的列
+  const columns = useMemo<ColumnsType<TableSummary>>(() => [
     {
       key: 'name',
       title: '名称',
@@ -145,13 +160,42 @@ export default function DatabaseTableOverview({
       dataIndex: 'type',
       width: 90,
     },
-  ]
+  ], [])
 
-  const selection = (name: string): DatabaseObjectSelection => ({
-    name,
-    category: 'tables',
-    kind: 'table',
-  })
+  // 勾选回调保持稳定，并用内容比较避免相同选择触发额外渲染
+  const handleSelectionChange = useCallback((keys: React.Key[]) => {
+    const next = keys.map(String)
+    setSelectedNames(previous => (
+      previous.length === next.length
+      && previous.every((name, index) => name === next[index])
+        ? previous
+        : next
+    ))
+  }, [setSelectedNames])
+
+  // 选择配置缓存：只有已选集合变化时才更新，稳定列/数据后表格不会整块重建
+  const rowSelection = useMemo(() => ({
+    selectedRowKeys: selectedNames,
+    preserveSelectedRowKeys: true,
+    columnWidth: 30,
+    onChange: handleSelectionChange,
+  }), [selectedNames, handleSelectionChange])
+
+  const rowClassName = useCallback(
+    (row: TableSummary) => (row.name === selectedName
+      ? 'ant-table-row-selected'
+      : ''),
+    [selectedName],
+  )
+
+  const onRow = useCallback((row: TableSummary) => ({
+    onClick: () => onSelectObject({ name: row.name, category: 'tables', kind: 'table' }),
+    onDoubleClick: () => onOpenTable(row.name),
+    onContextMenu: () => {
+      onSelectObject({ name: row.name, category: 'tables', kind: 'table' })
+      setContextMenuName(row.name)
+    },
+  }), [onSelectObject, onOpenTable])
 
   return (
     <section className="table-overview">
@@ -231,12 +275,7 @@ export default function DatabaseTableOverview({
             loading={loading}
             pagination={false}
             scroll={{ x: 1142, y: 'calc(100vh - 218px)' }}
-            rowSelection={{
-              selectedRowKeys: selectedNames,
-              preserveSelectedRowKeys: true,
-              columnWidth: 30,
-              onChange: keys => setSelectedNames(keys.map(String)),
-            }}
+            rowSelection={rowSelection}
             locale={{
               emptyText: (
                 <Empty
@@ -245,17 +284,8 @@ export default function DatabaseTableOverview({
                 />
               ),
             }}
-            rowClassName={row => (
-              row.name === selectedName ? 'ant-table-row-selected' : ''
-            )}
-            onRow={row => ({
-              onClick: () => onSelectObject(selection(row.name)),
-              onDoubleClick: () => onOpenTable(row.name),
-              onContextMenu: () => {
-                onSelectObject(selection(row.name))
-                setContextMenuName(row.name)
-              },
-            })}
+            rowClassName={rowClassName}
+            onRow={onRow}
           />
         </div>
       </Dropdown>

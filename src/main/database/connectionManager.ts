@@ -1185,35 +1185,51 @@ export class ConnectionManager {
     connId: string,
     database: string,
     objectType: DatabaseExportObjectType,
+    names?: string[],
   ): Promise<TableExportObjectMetadata[]> {
     const baseConnection = this.connections.get(connId)
     if (!baseConnection) throw new Error('连接不存在')
     const activeConn = await this.resolveActiveConnection(connId, database)
-    const names = objectType === 'view'
-      ? await activeConn.adapter.getViews(activeConn.connection, database)
-      : await activeConn.adapter.getTables(activeConn.connection, database)
+    // 指定对象名时跳过整库清单查询：渲染层会把对象分批传入并逐批填充，
+    // 避免一次性读取整库所有对象的字段（上百张表会串行阻塞很久）。
+    const targetNames = names && names.length > 0
+      ? names
+      : (objectType === 'view'
+        ? await activeConn.adapter.getViews(activeConn.connection, database)
+        : await activeConn.adapter.getTables(activeConn.connection, database))
     logger.info(
       'ConnectionManager',
-      `开始读取导出对象字段: 连接=${connId}, 数据库=${database}, 类型=${objectType}, 对象数=${names.length}`,
+      `开始读取导出对象字段: 连接=${connId}, 数据库=${database}, 类型=${objectType}, 对象数=${targetNames.length}, 指定名单=${Boolean(names && names.length)}`,
     )
-    const objects: TableExportObjectMetadata[] = []
-    for (const name of names) {
-      const metadata = objectType === 'view'
-        ? await this.resolveViewMetadata(activeConn, database, name)
-        : await activeConn.adapter.getTableMetadata(
-          activeConn.connection,
-          database,
+    const objects = new Array<TableExportObjectMetadata>(targetNames.length)
+    // 并发上限 4：既避免串行排队，也避免瞬时打满数据库连接
+    const concurrency = Math.min(4, targetNames.length)
+    let cursor = 0
+    const worker = async () => {
+      while (true) {
+        const index = cursor
+        cursor += 1
+        if (index >= targetNames.length) return
+        const name = targetNames[index]
+        // 表只需要字段名，使用单条字段查询；视图仍走视图元数据解析
+        const fields = objectType === 'view'
+          ? (await this.resolveViewMetadata(activeConn, database, name)).fields
+          : await activeConn.adapter.getTableFields(
+            activeConn.connection,
+            database,
+            name,
+          )
+        objects[index] = {
           name,
-        )
-      objects.push({
-        name,
-        objectType,
-        columns: metadata.fields.map(field => field.name),
-      })
+          objectType,
+          columns: fields.map(field => field.name),
+        }
+      }
     }
+    await Promise.all(Array.from({ length: concurrency }, () => worker()))
     logger.info(
       'ConnectionManager',
-      `导出对象字段读取完成: 数据库=${database}, 类型=${objectType}, 对象数=${objects.length}, 字段总数=${objects.reduce((sum, item) => sum + item.columns.length, 0)}`,
+      `导出对象字段读取完成: 数据库=${database}, 类型=${objectType}, 对象数=${objects.length}, 字段总数=${objects.reduce((sum, item) => sum + item.columns.length, 0)}, 并发=${concurrency}`,
     )
     return objects
   }

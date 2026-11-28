@@ -8,6 +8,8 @@ interface TableExportContentStepProps {
   objects: TableExportObjectMetadata[]
   selectedNames: string[]
   columnsByObject: Record<string, string[]>
+  /** 字段仍在后台加载，用于在字段列给出加载提示 */
+  fieldsLoading?: boolean
   onSelectedNamesChange: (names: string[]) => void
   onColumnsChange: (name: string, columns: string[]) => void
 }
@@ -21,6 +23,7 @@ export default function TableExportContentStep({
   objects,
   selectedNames,
   columnsByObject,
+  fieldsLoading,
   onSelectedNamesChange,
   onColumnsChange,
 }: TableExportContentStepProps) {
@@ -64,6 +67,15 @@ export default function TableExportContentStep({
             render: (_, object) => {
               const current = columnsByObject[object.name] || []
               const isDisabled = !selected.has(object.name)
+              // 字段尚未返回时先不挂载 Select：上百个 Select 会拖慢弹窗首帧，
+              // 等分批字段到达后再逐批替换为真实字段选择器。
+              if (object.columns.length === 0) {
+                return (
+                  <Text type="secondary">
+                    {fieldsLoading ? '字段加载中…' : '暂无字段'}
+                  </Text>
+                )
+              }
               return (
                 <Space size={6} style={{ width: '100%' }}>
                   <Select
@@ -114,9 +126,13 @@ export default function TableExportContentStep({
             align: 'right',
             render: (_, object) => {
               const count = (columnsByObject[object.name] || []).length
-              return selected.has(object.name)
-                ? <Text strong>{count}/{object.columns.length}</Text>
-                : <Text type="secondary">-</Text>
+              if (!selected.has(object.name)) {
+                return <Text type="secondary">-</Text>
+              }
+              if (fieldsLoading && object.columns.length === 0) {
+                return <Text type="secondary">加载中</Text>
+              }
+              return <Text strong>{count}/{object.columns.length}</Text>
             },
           },
         ]}

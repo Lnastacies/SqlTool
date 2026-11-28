@@ -541,11 +541,13 @@ app.whenReady().then(async () => {
     connId,
     database,
     objectType,
+    names?: string[],
   ) => {
     return connectionManager.getTableExportObjects(
       connId,
       database,
       objectType,
+      names,
     )
   })
 
