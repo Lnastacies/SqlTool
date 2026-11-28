@@ -128,6 +128,13 @@ export class ConnectionManager {
   private querySessions: QuerySessionManager
   private readonly configStore: ConnectionConfigStore
   private readonly backupService: DatabaseBackupService
+  /**
+   * 表字段信息短 TTL 缓存：key = connId + database + table。
+   * 打开数据页 / 翻页 / 排序都会取一次字段，缓存可省掉重复的信息模式查询。
+   */
+  private tableFieldsCache: Map<string, { fields: TableMetadata['fields']; expiresAt: number }> = new Map()
+  /** 字段缓存有效期：45 秒，结构变更通过显式失效保证及时性 */
+  private readonly tableFieldsTtlMs = 45_000
 
   constructor(
     storageDirectory: string,
@@ -300,6 +307,8 @@ export class ConnectionManager {
     const activeConn = this.connections.get(connId)
     // 先摘除注册项，确保后续请求不会再复用这条失效连接
     this.connections.delete(connId)
+    // 连接已释放，字段缓存不再可信，整体清空该连接的缓存
+    this.clearTableFieldsCacheByConnection(connId)
     if (activeConn) {
       try {
         await this.querySessions.closeByConnection(connId)
@@ -908,6 +917,11 @@ export class ConnectionManager {
         normalizedRequest,
         plan,
       )
+      // 结构已变更：原表名与新表名都要失效，避免读到旧字段
+      if (normalizedRequest.originalName) {
+        this.invalidateTableFields(connId, database, normalizedRequest.originalName)
+      }
+      this.invalidateTableFields(connId, database, normalizedRequest.definition.name)
       logger.info(
         'ConnectionManager',
         `表结构保存完成: 数据库=${database}, 表=${normalizedRequest.definition.name}, 模式=${plan.mode}`,
@@ -958,6 +972,8 @@ export class ConnectionManager {
       statement,
     )
     if (!result.success) throw new Error(result.message || '删除表失败')
+    // 表已删除，移除对应字段缓存
+    this.invalidateTableFields(connId, database, tableName)
     logger.info(
       'ConnectionManager',
       `删除表完成: 数据库=${database}, 表=${tableName}`,
@@ -1405,6 +1421,40 @@ export class ConnectionManager {
     }
   }
 
+  /** 字段缓存 key：连接 + 数据库 + 表 */
+  private tableFieldsCacheKey(connId: string, database: string, tableName: string): string {
+    return `${connId}\u0000${database}\u0000${tableName}`
+  }
+
+  /**
+   * 主动失效单表字段缓存。表结构保存、删除表等操作后必须调用，
+   * 否则最多会读到一个 TTL（45 秒）内的旧字段。
+   */
+  private invalidateTableFields(connId: string, database: string, tableName: string): void {
+    const key = this.tableFieldsCacheKey(connId, database, tableName)
+    if (this.tableFieldsCache.delete(key)) {
+      logger.info(
+        'ConnectionManager',
+        `列信息缓存失效: 连接=${connId}, 数据库=${database}, 表=${tableName}`,
+      )
+    }
+  }
+
+  /** 连接断开/剔除时清空该连接下的全部字段缓存 */
+  private clearTableFieldsCacheByConnection(connId: string): void {
+    const prefix = `${connId}\u0000`
+    let removed = 0
+    for (const key of this.tableFieldsCache.keys()) {
+      if (key.startsWith(prefix)) {
+        this.tableFieldsCache.delete(key)
+        removed += 1
+      }
+    }
+    if (removed > 0) {
+      logger.info('ConnectionManager', `列信息缓存清理: 连接=${connId}, 数量=${removed}`)
+    }
+  }
+
   async getTableData(
     connId: string,
     database: string,
@@ -1438,12 +1488,32 @@ export class ConnectionManager {
     const activeConn = await this.resolveActiveConnection(connId, database)
     markStage('获取连接')
 
-    // 打开数据页只需要字段信息，避免拉取索引、外键和 DDL
-    const fields = await activeConn.adapter.getTableFields(
-      activeConn.connection,
-      database,
-      tableName,
-    )
+    // 打开数据页只需要字段信息，避免拉取索引、外键和 DDL。
+    // 字段在短 TTL 内复用，避免每次翻页/排序都重复查信息模式。
+    const cacheKey = this.tableFieldsCacheKey(connId, database, tableName)
+    const cached = this.tableFieldsCache.get(cacheKey)
+    let fields: TableMetadata['fields']
+    if (cached && cached.expiresAt > Date.now()) {
+      fields = cached.fields
+      logger.info(
+        'ConnectionManager',
+        `列信息缓存命中: 连接=${connId}, 数据库=${database}, 表=${tableName}, 剩余=${Math.max(0, cached.expiresAt - Date.now())}ms`,
+      )
+    } else {
+      fields = await activeConn.adapter.getTableFields(
+        activeConn.connection,
+        database,
+        tableName,
+      )
+      this.tableFieldsCache.set(cacheKey, {
+        fields,
+        expiresAt: Date.now() + this.tableFieldsTtlMs,
+      })
+      logger.info(
+        'ConnectionManager',
+        `列信息缓存写入: 连接=${connId}, 数据库=${database}, 表=${tableName}, 字段数=${fields.length}, TTL=${this.tableFieldsTtlMs}ms`,
+      )
+    }
     markStage('元数据')
     const primaryKeys = fields
       .filter(field => field.primary)

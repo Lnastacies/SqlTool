@@ -6,7 +6,13 @@ import DataCellEditor from './DataCellEditor'
 import { describeCellEditor } from './cellEditorUtils'
 import type { DataGridRow } from './dataEditingTypes'
 import { useDataGridBodyHeight } from './useDataGridBodyHeight'
+import { useVirtualColumnWindow } from './useVirtualColumnWindow'
 import type { DataWorkspaceDocument } from './workspaceTypes'
+
+/** 选择列宽度，需与 rowSelection.columnWidth 保持一致 */
+const SELECTION_COLUMN_WIDTH = 30
+/** 列数超过该阈值才启用横向窗口化，避免普通表引入额外开销 */
+const VIRTUAL_COLUMN_THRESHOLD = 24
 
 interface DataWorkspaceGridProps {
   document: DataWorkspaceDocument
@@ -36,21 +42,21 @@ function DataWorkspaceGrid({
   onSortChange,
 }: DataWorkspaceGridProps) {
   const gridRef = useRef<HTMLDivElement>(null)
+  // 行高只与当前表格上下文相关；不要把 total 放进 key，
+  // 否则异步补齐总数时会重新观察容器并再次强制回流。
   const bodyHeight = useDataGridBodyHeight(
     gridRef,
-    [
-      document.id,
-      document.columns.join('\u0000'),
-      document.pageSize,
-      document.total,
-    ].join(':'),
+    [document.id, document.columns.length, document.pageSize].join(':'),
     document.id,
   )
-  const fieldMap = new Map(
-    document.fields.flatMap(field => [
-      [field.name, field] as const,
-      [field.name.toLowerCase(), field] as const,
-    ]),
+  const fieldMap = useMemo(
+    () => new Map(
+      document.fields.flatMap(field => [
+        [field.name, field] as const,
+        [field.name.toLowerCase(), field] as const,
+      ]),
+    ),
+    [document.fields],
   )
   // 每列只取一次样本值，避免在每个单元格渲染时重复扫描全部行
   const sampleValues = useMemo(() => {
@@ -65,53 +71,111 @@ function DataWorkspaceGrid({
     }
     return samples
   }, [document.columns, document.rows])
-  const columns = document.columns.map(column => {
-    const field = fieldMap.get(column) || fieldMap.get(column.toLowerCase())
-    const primary = (
-      document.primaryKeys.includes(column)
-      || Boolean(field?.primary)
-    )
-    return {
-      title: (
-        <DataColumnHeader
-          column={column}
-          field={field}
-          primary={primary}
-          sortDirection={document.query.sorts.find(
-            sort => sort.field === column,
-          )?.direction}
-          onSort={() => onSortChange(column)}
-        />
-      ),
-      key: column,
-      width: getColumnWidth(field),
-      ellipsis: true,
-      render: (_value: unknown, record: DataGridRow) => {
-        const value = record.data[column]
-        const isDraft = record.kind === 'draft'
-        const usesDefault = (
-          isDraft
-          && !Object.prototype.hasOwnProperty.call(record.data, column)
+  // 每列宽度只算一次：既用于列定义，也用于横向窗口计算
+  const columnWidths = useMemo(
+    () => document.columns.map(column => getColumnWidth(
+      fieldMap.get(column) || fieldMap.get(column.toLowerCase()),
+    )),
+    [document.columns, fieldMap],
+  )
+  // 列较多时按横向滚动位置做窗口化，只渲染可视区附近的列
+  const columnWindow = useVirtualColumnWindow(
+    gridRef,
+    columnWidths,
+    SELECTION_COLUMN_WIDTH,
+    document.columns.length > VIRTUAL_COLUMN_THRESHOLD,
+  )
+  const windowStart = columnWindow?.start ?? 0
+  const windowEnd = columnWindow?.end ?? document.columns.length - 1
+
+  // 只构建窗口内的列；200 列时表头与单元格数量从 200+ 降到约 10 个。
+  // 窗口外部分用左右占位列补齐宽度，保证总宽度与滚动条一致。
+  const columns = useMemo(() => {
+    const built = document.columns
+      .slice(windowStart, windowEnd + 1)
+      .map(column => {
+        const field = fieldMap.get(column) || fieldMap.get(column.toLowerCase())
+        const primary = (
+          document.primaryKeys.includes(column)
+          || Boolean(field?.primary)
         )
-        return editMode && !deletedRows[record.identity] ? (
-          <DataCellEditor
-            value={value}
-            field={field}
-            isDraft={isDraft}
-            sampleValue={sampleValues.get(column)}
-            onChange={nextValue => onCellChange(record, column, nextValue)}
-          />
-        ) : (
-          <CellValueDisplay value={value} useDefault={usesDefault} />
-        )
+        return {
+          title: (
+            <DataColumnHeader
+              column={column}
+              field={field}
+              primary={primary}
+              sortDirection={document.query.sorts.find(
+                sort => sort.field === column,
+              )?.direction}
+              onSort={() => onSortChange(column)}
+            />
+          ),
+          key: column,
+          width: getColumnWidth(field),
+          ellipsis: true,
+          render: (_value: unknown, record: DataGridRow) => {
+            const value = record.data[column]
+            const isDraft = record.kind === 'draft'
+            const usesDefault = (
+              isDraft
+              && !Object.prototype.hasOwnProperty.call(record.data, column)
+            )
+            return editMode && !deletedRows[record.identity] ? (
+              <DataCellEditor
+                value={value}
+                field={field}
+                isDraft={isDraft}
+                sampleValue={sampleValues.get(column)}
+                onChange={nextValue => onCellChange(record, column, nextValue)}
+              />
+            ) : (
+              <CellValueDisplay value={value} useDefault={usesDefault} />
+            )
+          },
+        }
+      })
+    if (!columnWindow) return built
+    // 占位列只负责撑宽，不渲染内容，且位于可视区之外
+    return [
+      {
+        key: '__virtual-left',
+        title: '' as const,
+        width: columnWindow.leftWidth,
+        className: 'data-virtual-spacer',
+        render: () => null,
       },
-    }
-  })
+      ...built,
+      {
+        key: '__virtual-right',
+        title: '' as const,
+        width: columnWindow.rightWidth,
+        className: 'data-virtual-spacer',
+        render: () => null,
+      },
+    ]
+  }, [
+    document.columns,
+    document.primaryKeys,
+    document.query.sorts,
+    windowStart,
+    windowEnd,
+    columnWindow,
+    fieldMap,
+    editMode,
+    deletedRows,
+    sampleValues,
+    onCellChange,
+    onSortChange,
+  ])
 
   // 宽表场景下启用虚拟滚动，仅渲染可视区域的行/列，避免上百列时卡顿
-  const totalColumnWidth = 30 + columns.reduce(
-    (sum, column) => sum + (column.width || 142),
-    0,
+  const totalColumnWidth = useMemo(
+    () => SELECTION_COLUMN_WIDTH + columnWidths.reduce(
+      (sum, width) => sum + width,
+      0,
+    ),
+    [columnWidths],
   )
 
   return (
@@ -128,7 +192,7 @@ function DataWorkspaceGrid({
         dataSource={rows}
         rowKey={record => record.identity}
         rowSelection={{
-          columnWidth: 30,
+          columnWidth: SELECTION_COLUMN_WIDTH,
           selectedRowKeys,
           preserveSelectedRowKeys: true,
           onChange: keys => onSelectionChange(keys.map(String)),

@@ -1446,6 +1446,13 @@
   line-height: 16px;
 }
 
+// 宽表横向窗口化后用于撑宽度的占位列：不显示内容与内边距
+.data-workspace__grid .ant-table-cell.data-virtual-spacer,
+.data-workspace__grid th.data-virtual-spacer {
+  padding: 0 !important;
+  border-right: 0;
+}
+
 .data-workspace__grid .ant-table-selection-column {
   width: 30px;
   min-width: 30px;
