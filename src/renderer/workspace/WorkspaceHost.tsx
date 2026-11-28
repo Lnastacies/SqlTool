@@ -13,6 +13,7 @@ import type {
 import type {
   DatabaseBackupVerification,
 } from '../features/backups/databaseBackupActionSupport'
+import type { TableBatchAction } from '../features/tables/tableBatchOperations'
 import type {
   ConnectionData,
   DatabaseBackupRecord,
@@ -104,6 +105,8 @@ interface WorkspaceHostProps {
     action: DatabaseObjectAction,
     tableName?: string,
   ) => void
+  onBatchTableAction: (action: TableBatchAction, tableNames: string[]) => void
+  onBatchExportTables: (tableNames: string[]) => void
   onObjectAction: (
     action: DatabaseObjectAction,
     selection?: DatabaseObjectSelection,
@@ -153,6 +156,8 @@ export default function WorkspaceHost({
   onSelectObject,
   onOpenObject,
   onTableAction,
+  onBatchTableAction,
+  onBatchExportTables,
   onObjectAction,
   onLoadTableMetadata,
   tableStructureRevision,
@@ -261,6 +266,8 @@ export default function WorkspaceHost({
                 onRefreshTableSummaries={onRefreshTableSummaries}
                 onOpenObject={onOpenObject}
                 onTableAction={onTableAction}
+                onBatchTableAction={onBatchTableAction}
+                onBatchExportTables={onBatchExportTables}
                 onObjectAction={onObjectAction}
                 onLoadTableMetadata={onLoadTableMetadata}
                 tableStructureRevision={tableStructureRevision}

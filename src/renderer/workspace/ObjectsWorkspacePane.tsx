@@ -9,6 +9,7 @@ import type {
   DatabaseObjects,
 } from '../features/database-objects/databaseObjectModel'
 import type { DatabaseObjectAction } from '../features/database-objects/databaseObjectPresentation'
+import type { TableBatchAction } from '../features/tables/tableBatchOperations'
 import type { DatabaseBackupVerification } from '../features/backups/databaseBackupActionSupport'
 import type {
   ConnectionData,
@@ -40,6 +41,8 @@ interface ObjectsWorkspacePaneProps {
     action: DatabaseObjectAction,
     tableName?: string,
   ) => void
+  onBatchTableAction: (action: TableBatchAction, tableNames: string[]) => void
+  onBatchExportTables: (tableNames: string[]) => void
   onObjectAction: (
     action: DatabaseObjectAction,
     selection?: DatabaseObjectSelection,
@@ -78,6 +81,8 @@ export default function ObjectsWorkspacePane({
   onRefreshTableSummaries,
   onOpenObject,
   onTableAction,
+  onBatchTableAction,
+  onBatchExportTables,
   onObjectAction,
   onLoadTableMetadata,
   tableStructureRevision,
@@ -96,6 +101,8 @@ export default function ObjectsWorkspacePane({
           onSelectObject={onSelectObject}
           onOpenTable={onOpenObject}
           onTableAction={onTableAction}
+          onBatchAction={onBatchTableAction}
+          onBatchExport={onBatchExportTables}
           onRefresh={onRefreshTableSummaries}
         />
       )

@@ -60,7 +60,8 @@
 }
 
 .database-overview__toolbar > button,
-.table-overview__commands button {
+.table-overview__commands button,
+.table-overview__batch button {
   display: inline-flex;
   height: 25px;
   padding: 0 6px;
@@ -76,14 +77,16 @@
 }
 
 .database-overview__toolbar > button:hover,
-.table-overview__commands button:hover {
+.table-overview__commands button:hover,
+.table-overview__batch button:hover {
   color: var(--text);
   background: var(--hover);
   border-color: var(--border);
 }
 
 .database-overview__toolbar > button:disabled,
-.table-overview__commands button:disabled {
+.table-overview__commands button:disabled,
+.table-overview__batch button:disabled {
   opacity: 0.42;
 }
 
@@ -97,6 +100,106 @@
 .table-overview__commands button .anticon {
   color: #3e91c7;
   font-size: 13px;
+}
+
+/* 多选后出现的紧凑批量操作区，占用工具栏行内空间，不额外挤占内容高度 */
+.table-overview__batch {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  margin: 0 6px 0 4px;
+  padding-left: 7px;
+  border-left: 1px solid var(--border);
+}
+
+.table-overview__batch-count {
+  margin-right: 2px;
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.table-overview__batch button .anticon {
+  color: #3e91c7;
+  font-size: 13px;
+}
+
+.table-overview__batch button.is-danger,
+.table-overview__batch button.is-danger .anticon {
+  color: #cf3b37;
+}
+
+/* 批量操作确认/进度弹窗 */
+.table-batch-confirm__warning {
+  margin: 0 0 10px;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.table-batch-confirm__warning.is-danger {
+  color: #cf3b37;
+}
+
+.table-batch-confirm__list {
+  display: flex;
+  max-height: 132px;
+  flex-wrap: wrap;
+  gap: 4px;
+  overflow: auto;
+}
+
+.table-batch-confirm__tag.ant-tag {
+  margin: 0;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 19px;
+}
+
+.table-batch-confirm__tag.is-more {
+  color: var(--text-muted);
+}
+
+.table-batch-confirm__summary {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.table-batch-progress__text {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.table-batch-progress__failures {
+  max-height: 180px;
+  margin-top: 8px;
+  padding: 6px 8px;
+  overflow: auto;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-soft);
+  border-radius: 2px;
+}
+
+.table-batch-progress__failure {
+  display: flex;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.table-batch-progress__failure-table {
+  flex: 0 0 auto;
+  color: #cf3b37;
+}
+
+.table-batch-progress__failure-reason {
+  min-width: 0;
+  color: var(--text-muted);
+  word-break: break-all;
 }
 
 .database-overview__search,
@@ -652,7 +755,8 @@
     flex: 0 0 26px;
   }
 
-  .table-overview__commands button > span:not(.anticon) {
+  .table-overview__commands button > span:not(.anticon),
+  .table-overview__batch button > span:not(.anticon) {
     display: none;
   }
 

@@ -34,6 +34,13 @@ import {
 } from './features/databases/databaseActionRunners'
 import TableDesignerDialog from './features/tables/TableDesignerDialog'
 import TableExportDialog from './features/tables/TableExportDialog'
+import { TableBatchConfirmModal } from './features/tables/TableBatchConfirmModal'
+import { TableBatchProgressModal } from './features/tables/TableBatchProgressModal'
+import {
+  runTableBatchOperation,
+  type TableBatchAction,
+  type TableBatchSummary,
+} from './features/tables/tableBatchOperations'
 import TableImportDialog from './features/tables/TableImportDialog'
 import TDSQLMonitorPanel from './features/tdsql/TDSQLMonitorPanel'
 import DatabaseToolDialog from './features/database-tools/DatabaseToolDialog'
@@ -582,6 +589,18 @@ interface TableExportDialogState {
   exporting: boolean
 }
 
+/** 表清单批量操作状态：确认 → 执行中 → 结果汇总 */
+interface TableBatchState {
+  action: TableBatchAction
+  connId: string
+  database: string
+  tables: string[]
+  phase: 'confirm' | 'running' | 'done'
+  processed: number
+  currentTable: string
+  summary?: TableBatchSummary
+}
+
 function App() {
   const [connections, setConnections] = useState<Map<string, ConnectionData>>(new Map())
   const [connectionGroups, setConnectionGroups] = useState<ConnectionGroup[]>([])
@@ -642,6 +661,7 @@ function App() {
     open: false,
     exporting: false,
   })
+  const [tableBatch, setTableBatch] = useState<TableBatchState | null>(null)
   const [objectTransferTarget, setObjectTransferTarget] =
     useState<DatabaseObjectTargetDialogValue>()
   const [databaseTool, setDatabaseTool] = useState<{
@@ -2629,6 +2649,165 @@ function App() {
     }
   }
 
+  /** 打开表清单批量删除/清空确认框 */
+  const openTableBatchConfirm = (
+    action: TableBatchAction,
+    tableNames: string[],
+  ) => {
+    if (!selectedDatabase || tableNames.length === 0) return
+    const context = selectedDatabase
+    setTableBatch({
+      action,
+      connId: context.connId,
+      database: context.database,
+      tables: [...tableNames],
+      phase: 'confirm',
+      processed: 0,
+      currentTable: '',
+    })
+    void window.logger.write(
+      'info',
+      'TableBatch',
+      `打开批量操作确认: 动作=${action}, 连接=${context.connId}, 数据库=${context.database}, 表数=${tableNames.length}, 表=${tableNames.slice(0, 10).join(',')}${tableNames.length > 10 ? ' 等' : ''}`,
+    )
+  }
+
+  /** 用户取消批量操作（仅确认阶段可取消） */
+  const cancelTableBatch = () => {
+    if (!tableBatch) return
+    void window.logger.write(
+      'info',
+      'TableBatch',
+      `用户取消批量操作: 动作=${tableBatch.action}, 数据库=${tableBatch.database}, 计划表数=${tableBatch.tables.length}`,
+    )
+    setTableBatch(null)
+  }
+
+  /** 确认后逐表执行批量删除/清空，完成后统一刷新表清单 */
+  const confirmTableBatch = async () => {
+    const batch = tableBatch
+    if (!batch || batch.phase !== 'confirm') return
+    const { action, connId, database, tables } = batch
+    setTableBatch({ ...batch, phase: 'running', processed: 0, currentTable: '' })
+
+    const summary = await runTableBatchOperation({
+      action,
+      connId,
+      database,
+      tables,
+      execute: table => (
+        action === 'delete'
+          ? window.database.dropTable(connId, database, table)
+          : window.database.truncateTable(connId, database, table)
+      ),
+      onProgress: progress => {
+        setTableBatch(previous => (
+          previous && previous.phase === 'running'
+            ? {
+              ...previous,
+              processed: progress.processed,
+              currentTable: progress.currentTable,
+            }
+            : previous
+        ))
+      },
+      onTableSucceeded: async table => {
+        if (action === 'delete') {
+          // 删除成功后清理该表的数据标签与元数据缓存，避免留下悬空页面
+          closeTableDataDocuments(connId, database, table)
+          clearObjectCacheTableMetadata(connId, database, table)
+          setSelectedObject(previous => (
+            previous && previous.name === table ? null : previous
+          ))
+          setSelectedTable(previous => (
+            previous
+            && previous.connId === connId
+            && previous.database === database
+            && previous.tableName === table
+              ? null
+              : previous
+          ))
+          return
+        }
+        // 清空成功后刷新该表已打开的数据页（存在未提交修改的页面保持不动）
+        const openDocuments = documents.filter(document => (
+          document.kind === 'data'
+          && document.connId === connId
+          && document.database === database
+          && document.objectName === table
+          && !document.dirty
+        ))
+        await Promise.all(openDocuments.map(document => (
+          document.kind === 'data'
+            ? loadTableData(
+              document.id,
+              document.connId,
+              document.database,
+              document.objectName,
+              document.page,
+              document.pageSize,
+              document.query,
+            )
+            : Promise.resolve()
+        )))
+      },
+    })
+
+    try {
+      await loadDatabaseObjects(connId, database, { force: true })
+    } catch (error) {
+      void window.logger.write(
+        'warn',
+        'TableBatch',
+        `批量操作后刷新表清单失败: 数据库=${database}, 原因=${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+
+    setTableBatch(previous => (previous
+      ? {
+        ...previous,
+        phase: 'done',
+        processed: summary.total,
+        currentTable: '',
+        summary,
+      }
+      : previous))
+
+    const label = action === 'delete' ? '删除' : '清空'
+    if (summary.failed.length === 0) {
+      message.success(`批量${label}完成：成功 ${summary.succeeded.length} 张表`)
+    } else {
+      message.warning(
+        `批量${label}完成：成功 ${summary.succeeded.length} / 失败 ${summary.failed.length}`,
+      )
+    }
+  }
+
+  /** 批量导出复用既有导出向导与导出通道，仅预选多张表 */
+  const exportSelectedTables = (tableNames: string[]) => {
+    if (!selectedDatabase || tableNames.length === 0) return
+    const context = selectedDatabase
+    void window.logger.write(
+      'info',
+      'TableBatch',
+      `打开批量导出: 连接=${context.connId}, 数据库=${context.database}, 表数=${tableNames.length}, 表=${tableNames.slice(0, 10).join(',')}${tableNames.length > 10 ? ' 等' : ''}`,
+    )
+    void openTableExportDialog(
+      context.connId,
+      context.database,
+      'table',
+      tableNames,
+    ).catch(error => {
+      const detail = error instanceof Error ? error.message : String(error)
+      void window.logger.write(
+        'error',
+        'TableBatch',
+        `打开批量导出失败: 数据库=${context.database}, 表数=${tableNames.length}, 原因=${detail}`,
+      )
+      message.error(`打开导出向导失败：${detail}`)
+    })
+  }
+
   const openObjectTransferTarget = async (
     context: DatabaseObjectCategoryActionContext,
     action: 'import' | 'export',
@@ -3948,6 +4127,8 @@ function App() {
                 }}
                 onOpenObject={handleOpenObjectTable}
                 onTableAction={handleTableAction}
+                onBatchTableAction={openTableBatchConfirm}
+                onBatchExportTables={exportSelectedTables}
                 onObjectAction={handleObjectAction}
                 onLoadData={(documentId, page, pageSize, query) => {
                   const document = documents.find(
@@ -4115,6 +4296,36 @@ function App() {
             onExport={exportTableData}
           />
         )}
+
+      <TableBatchConfirmModal
+        open={tableBatch?.phase === 'confirm'}
+        action={tableBatch?.action || 'delete'}
+        tables={tableBatch?.tables || []}
+        dirtyTables={tableBatch?.phase === 'confirm'
+          ? tableBatch.tables.filter(tableName => documents.some(document => (
+            document.kind === 'data'
+            && document.connId === tableBatch.connId
+            && document.database === tableBatch.database
+            && document.objectName === tableName
+            && document.dirty
+          )))
+          : []}
+        onCancel={cancelTableBatch}
+        onConfirm={() => {
+          void confirmTableBatch()
+        }}
+      />
+
+      <TableBatchProgressModal
+        open={tableBatch?.phase === 'running' || tableBatch?.phase === 'done'}
+        action={tableBatch?.action || 'delete'}
+        running={tableBatch?.phase === 'running'}
+        processed={tableBatch?.processed || 0}
+        total={tableBatch?.tables.length || 0}
+        currentTable={tableBatch?.currentTable || ''}
+        summary={tableBatch?.summary}
+        onClose={() => setTableBatch(null)}
+      />
 
       {databaseTool.open && (
         <DatabaseToolDialog

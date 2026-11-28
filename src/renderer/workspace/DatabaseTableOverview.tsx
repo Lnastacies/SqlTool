@@ -19,6 +19,9 @@ import {
 import {
   buildTableObjectContextMenu,
 } from '../features/tables/tableObjectContextMenu'
+import { TableBatchActionBar } from '../features/tables/TableBatchActionBar'
+import { useTableSelection } from '../features/tables/useTableSelection'
+import type { TableBatchAction } from '../features/tables/tableBatchOperations'
 
 interface DatabaseTableOverviewProps {
   database: string
@@ -32,6 +35,8 @@ interface DatabaseTableOverviewProps {
     action: DatabaseObjectAction,
     tableName?: string,
   ) => void
+  onBatchAction: (action: TableBatchAction, tableNames: string[]) => void
+  onBatchExport: (tableNames: string[]) => void
   onRefresh: () => void
 }
 
@@ -44,10 +49,18 @@ export default function DatabaseTableOverview({
   onSelectObject,
   onOpenTable,
   onTableAction,
+  onBatchAction,
+  onBatchExport,
   onRefresh,
 }: DatabaseTableOverviewProps) {
   const [searchText, setSearchText] = useState('')
   const [contextMenuName, setContextMenuName] = useState('')
+  const {
+    selectedNames,
+    setSelectedNames,
+    pruneSelection,
+    clearSelection,
+  } = useTableSelection(database)
   const selectedName = selectedObject?.kind === 'table'
     ? selectedObject.name
     : ''
@@ -56,6 +69,11 @@ export default function DatabaseTableOverview({
     setSearchText('')
     setContextMenuName('')
   }, [database])
+
+  // 表列表刷新后剔除已不存在的表，避免批量操作命中过期选择
+  useEffect(() => {
+    if (!loading) pruneSelection(rows.map(row => row.name))
+  }, [loading, rows, pruneSelection])
 
   const filteredRows = useMemo(() => {
     const keyword = searchText.trim().toLocaleLowerCase()
@@ -168,6 +186,15 @@ export default function DatabaseTableOverview({
             </button>
           </Tooltip>
         </div>
+        {selectedNames.length > 0 && (
+          <TableBatchActionBar
+            count={selectedNames.length}
+            onDelete={() => onBatchAction('delete', [...selectedNames])}
+            onTruncate={() => onBatchAction('truncate', [...selectedNames])}
+            onExport={() => onBatchExport([...selectedNames])}
+            onClear={clearSelection}
+          />
+        )}
         <label className="table-overview__search">
           <SearchOutlined />
           <input
@@ -203,7 +230,13 @@ export default function DatabaseTableOverview({
             dataSource={filteredRows}
             loading={loading}
             pagination={false}
-            scroll={{ x: 1112, y: 'calc(100vh - 218px)' }}
+            scroll={{ x: 1142, y: 'calc(100vh - 218px)' }}
+            rowSelection={{
+              selectedRowKeys: selectedNames,
+              preserveSelectedRowKeys: true,
+              columnWidth: 30,
+              onChange: keys => setSelectedNames(keys.map(String)),
+            }}
             locale={{
               emptyText: (
                 <Empty
