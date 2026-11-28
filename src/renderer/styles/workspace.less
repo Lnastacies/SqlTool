@@ -1434,6 +1434,18 @@
   line-height: 16px;
 }
 
+// 虚拟滚动使用 div 结构，需单独约束行高，保持紧凑风格
+.data-workspace__grid .ant-table-tbody-virtual .ant-table-row {
+  height: 23px;
+}
+
+.data-workspace__grid .ant-table-tbody-virtual .ant-table-cell {
+  height: 23px;
+  padding: 1px 6px !important;
+  font-size: 11px;
+  line-height: 16px;
+}
+
 .data-workspace__grid .ant-table-selection-column {
   width: 30px;
   min-width: 30px;
@@ -1646,6 +1658,12 @@
 .sqltool-layout.dark .data-workspace__footer-context .status-readonly,
 .sqltool-layout.dark .data-workspace__footer-context .status-pending {
   color: #e3a15f;
+}
+
+.data-workspace__total-pending {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-size: 11px;
 }
 
 .data-workspace__pagination {

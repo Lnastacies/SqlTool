@@ -1,4 +1,4 @@
-import React, { useRef } from 'react'
+import React, { memo, useMemo, useRef } from 'react'
 import { Table } from 'antd'
 import CellValueDisplay from './CellValueDisplay'
 import DataColumnHeader from './DataColumnHeader'
@@ -24,7 +24,7 @@ interface DataWorkspaceGridProps {
   onSortChange: (column: string) => void
 }
 
-export default function DataWorkspaceGrid({
+function DataWorkspaceGrid({
   document,
   rows,
   editMode,
@@ -52,6 +52,19 @@ export default function DataWorkspaceGrid({
       [field.name.toLowerCase(), field] as const,
     ]),
   )
+  // 每列只取一次样本值，避免在每个单元格渲染时重复扫描全部行
+  const sampleValues = useMemo(() => {
+    const samples = new Map<string, unknown>()
+    for (const column of document.columns) {
+      for (const row of document.rows) {
+        if (row[column] !== null && row[column] !== undefined) {
+          samples.set(column, row[column])
+          break
+        }
+      }
+    }
+    return samples
+  }, [document.columns, document.rows])
   const columns = document.columns.map(column => {
     const field = fieldMap.get(column) || fieldMap.get(column.toLowerCase())
     const primary = (
@@ -80,15 +93,12 @@ export default function DataWorkspaceGrid({
           isDraft
           && !Object.prototype.hasOwnProperty.call(record.data, column)
         )
-        const sampleValue = document.rows.find(row => (
-          row[column] !== null && row[column] !== undefined
-        ))?.[column]
         return editMode && !deletedRows[record.identity] ? (
           <DataCellEditor
             value={value}
             field={field}
             isDraft={isDraft}
-            sampleValue={sampleValue}
+            sampleValue={sampleValues.get(column)}
             onChange={nextValue => onCellChange(record, column, nextValue)}
           />
         ) : (
@@ -97,6 +107,12 @@ export default function DataWorkspaceGrid({
       },
     }
   })
+
+  // 宽表场景下启用虚拟滚动，仅渲染可视区域的行/列，避免上百列时卡顿
+  const totalColumnWidth = 30 + columns.reduce(
+    (sum, column) => sum + (column.width || 142),
+    0,
+  )
 
   return (
     <div
@@ -107,6 +123,7 @@ export default function DataWorkspaceGrid({
       } as React.CSSProperties}
     >
       <Table<DataGridRow>
+        virtual
         columns={columns}
         dataSource={rows}
         rowKey={record => record.identity}
@@ -132,12 +149,35 @@ export default function DataWorkspaceGrid({
         loading={document.loading}
         bordered
         size="small"
-        scroll={{ x: 'max-content', y: bodyHeight }}
+        scroll={{ x: totalColumnWidth, y: bodyHeight }}
         pagination={false}
       />
     </div>
   )
 }
+
+// 异步补齐总行数时仅 document.total 变化，此时无需重绘整张表格。
+// 只比较真正影响表格内容的字段，避免宽表被整块重建。
+export default memo(DataWorkspaceGrid, (prev, next) => {
+  if (prev.document === next.document) return true
+  const a = prev.document
+  const b = next.document
+  return (
+    a.id === b.id
+    && a.columns === b.columns
+    && a.rows === b.rows
+    && a.fields === b.fields
+    && a.primaryKeys === b.primaryKeys
+    && a.query === b.query
+    && a.loading === b.loading
+    && a.editable === b.editable
+    && prev.rows === next.rows
+    && prev.editMode === next.editMode
+    && prev.selectedRowKeys === next.selectedRowKeys
+    && prev.pendingRows === next.pendingRows
+    && prev.deletedRows === next.deletedRows
+  )
+})
 
 function getColumnWidth(
   field: DataWorkspaceDocument['fields'][number] | undefined,

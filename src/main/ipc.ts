@@ -50,6 +50,7 @@ export type IPCChannel =
   | 'database:getTableExportObjects'
   | 'database:exportTableBatch'
   | 'database:getTableData'
+  | 'database:countTableRows'
   | 'database:updateTableRows'
   | 'database:mutateTableRows'
   | 'database:executeSQL'

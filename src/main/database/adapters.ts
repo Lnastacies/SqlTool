@@ -126,6 +126,38 @@ function dateTimeText(value: unknown): string | undefined {
   return String(value)
 }
 
+/** 将 MySQL information_schema.COLUMNS 结果映射为字段元数据 */
+function mapMySqlFields(rows: any[]): TableMetadata['fields'] {
+  return rows.map(field => {
+    const defaultValue = field.COLUMN_DEFAULT
+    const rawDefault = defaultValue === null || defaultValue === undefined
+      ? ''
+      : String(defaultValue)
+    const defaultExpression = (
+      !rawDefault
+      || /^NULL$/i.test(rawDefault)
+      || /^CURRENT_(?:TIMESTAMP|DATE|TIME)(?:\(\d+\))?$/i.test(rawDefault)
+      || (
+        /^(?:tinyint|smallint|mediumint|int|integer|bigint|decimal|numeric|float|double|real|bit)$/i.test(field.DATA_TYPE)
+        && /^[-+]?\d+(?:\.\d+)?$/.test(rawDefault)
+      )
+      || /^'.*'$/.test(rawDefault)
+    )
+      ? rawDefault
+      : `'${rawDefault.replace(/'/g, "''")}'`
+    return {
+      name: field.COLUMN_NAME,
+      type: field.COLUMN_TYPE,
+      not_null: field.IS_NULLABLE === 'NO',
+      default: defaultValue,
+      default_expression: defaultExpression,
+      primary: field.COLUMN_KEY === 'PRI',
+      auto_increment: String(field.EXTRA || '').includes('auto_increment'),
+      comment: field.COLUMN_COMMENT || '',
+    }
+  })
+}
+
 export abstract class DatabaseAdapter {
   abstract connect(connData: ConnectionData): Promise<any>
   abstract testConnection(connData: ConnectionData): Promise<boolean>
@@ -149,6 +181,18 @@ export abstract class DatabaseAdapter {
   abstract getFunctions(connection: any, database: string): Promise<string[]>
   abstract getEvents(connection: any, database: string): Promise<string[]>
   abstract getTableMetadata(connection: any, database: string, tableName: string): Promise<TableMetadata>
+  /**
+   * 仅读取字段信息，供表数据分页查询使用。
+   * 默认回退到完整元数据；适配器可覆写为轻量查询，避免为打开数据页拉取索引/外键/DDL。
+   */
+  async getTableFields(
+    connection: any,
+    database: string,
+    tableName: string,
+  ): Promise<TableMetadata['fields']> {
+    const metadata = await this.getTableMetadata(connection, database, tableName)
+    return metadata.fields
+  }
   abstract executeSQL(
     connection: any,
     database: string,
@@ -390,6 +434,23 @@ export class MySQLAdapter extends DatabaseAdapter {
     return this.readObjectNames(rows, database, '事件')
   }
 
+  // 表数据页只需要字段信息，单条 information_schema 查询即可
+  async getTableFields(
+    connection: mysql.Connection,
+    database: string,
+    tableName: string,
+  ): Promise<TableMetadata['fields']> {
+    const [fields] = await connection.execute(
+      `SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT,
+              COLUMN_KEY, EXTRA, COLUMN_COMMENT, DATA_TYPE
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+       ORDER BY ORDINAL_POSITION`,
+      [database, tableName],
+    )
+    return mapMySqlFields(fields as any[])
+  }
+
   async getTableMetadata(connection: mysql.Connection, database: string, tableName: string): Promise<TableMetadata> {
     const metadata: TableMetadata = {
       fields: [],
@@ -406,34 +467,7 @@ export class MySQLAdapter extends DatabaseAdapter {
        ORDER BY ORDINAL_POSITION`,
       [database, tableName],
     )
-    for (const field of fields as any[]) {
-      const defaultValue = field.COLUMN_DEFAULT
-      const rawDefault = defaultValue === null || defaultValue === undefined
-        ? ''
-        : String(defaultValue)
-      const defaultExpression = (
-        !rawDefault
-        || /^NULL$/i.test(rawDefault)
-        || /^CURRENT_(?:TIMESTAMP|DATE|TIME)(?:\(\d+\))?$/i.test(rawDefault)
-        || (
-          /^(?:tinyint|smallint|mediumint|int|integer|bigint|decimal|numeric|float|double|real|bit)$/i.test(field.DATA_TYPE)
-          && /^[-+]?\d+(?:\.\d+)?$/.test(rawDefault)
-        )
-        || /^'.*'$/.test(rawDefault)
-      )
-        ? rawDefault
-        : `'${rawDefault.replace(/'/g, "''")}'`
-      metadata.fields.push({
-        name: field.COLUMN_NAME,
-        type: field.COLUMN_TYPE,
-        not_null: field.IS_NULLABLE === 'NO',
-        default: defaultValue,
-        default_expression: defaultExpression,
-        primary: field.COLUMN_KEY === 'PRI',
-        auto_increment: String(field.EXTRA || '').includes('auto_increment'),
-        comment: field.COLUMN_COMMENT || ''
-      })
-    }
+    metadata.fields = mapMySqlFields(fields as any[])
 
     const escapedDatabase = database.replace(/`/g, '``')
     const escapedTable = tableName.replace(/`/g, '``')

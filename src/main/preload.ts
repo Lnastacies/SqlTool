@@ -285,6 +285,7 @@ contextBridge.exposeInMainWorld('database', {
     page: number,
     pageSize: number,
     query?: TableDataQuery,
+    options?: { includeTotal?: boolean },
   ) => ipcRenderer.invoke(
     'database:getTableData',
     connId,
@@ -293,6 +294,17 @@ contextBridge.exposeInMainWorld('database', {
     page,
     pageSize,
     query,
+    options,
+  ),
+  countTableRows: (
+    connId: string,
+    database: string,
+    tableName: string,
+  ) => ipcRenderer.invoke(
+    'database:countTableRows',
+    connId,
+    database,
+    tableName,
   ),
   updateTableRows: (
     connId: string,

@@ -351,7 +351,13 @@ declare global {
         page: number,
         pageSize: number,
         query: TableDataQuery,
+        options?: { includeTotal?: boolean },
       ) => Promise<IPCResponse<TableDataPage>>
+      countTableRows: (
+        connId: string,
+        database: string,
+        tableName: string,
+      ) => Promise<IPCResponse<number>>
       updateTableRows: (
         connId: string,
         database: string,
@@ -1953,6 +1959,7 @@ function App() {
     targetDatabase = selectedDatabase,
   ) => {
     if (!targetDatabase) return
+    const actionStartedAt = Date.now()
     const isCurrentDatabase = (
       selectedDatabase?.connId === targetDatabase.connId
       && selectedDatabase.database === targetDatabase.database
@@ -2038,11 +2045,13 @@ function App() {
       1,
       100,
       initialQuery,
+      // 首屏先返回数据，避免大表 COUNT 阻塞标签渲染
+      { deferTotal: true },
     )
     void window.logger.write(
       'info',
       'TableObjectMenu',
-      `打开表数据: 连接=${targetDatabase.connId}, 数据库=${targetDatabase.database}, 表=${tableName}`,
+      `打开表数据: 连接=${targetDatabase.connId}, 数据库=${targetDatabase.database}, 表=${tableName}, 标签创建耗时=${Date.now() - actionStartedAt}ms`,
     )
   }
 
@@ -3216,11 +3225,13 @@ function App() {
     page: number,
     pageSize: number,
     query: TableDataQuery,
+    options: { deferTotal?: boolean; knownTotal?: number } = {},
   ) => {
     const requestId = (
       tableLoadSequence.current.get(documentId) || 0
     ) + 1
     tableLoadSequence.current.set(documentId, requestId)
+    const startedAt = Date.now()
     updateData(documentId, { loading: true, error: '' })
     try {
       const result = await window.database.getTableData(
@@ -3230,21 +3241,75 @@ function App() {
         page,
         pageSize,
         query,
+        { includeTotal: !options.deferTotal },
       )
       if (tableLoadSequence.current.get(documentId) !== requestId) return
       if (!result.success || !result.data) {
         throw new Error(result.error?.message || '读取表数据失败')
       }
+      const requestElapsed = Date.now() - startedAt
+      // 翻页/排序等总数未变化的场景直接复用已知总数，避免重复全表 COUNT
+      const total = options.knownTotal ?? result.data.total
       updateData(documentId, {
         ...result.data,
+        total,
         query,
         loading: false,
         error: '',
       })
+      // 响应返回与首次绘制分开记录，用于区分查询耗时与渲染耗时
+      void window.logger.write(
+        'info',
+        'TableDataLoad',
+        `表数据请求返回: 文档=${documentId}, 表=${tableName}, 耗时=${requestElapsed}ms, 当前页=${result.data.rows.length} 行, 总计=${total} 行`,
+      )
+      let renderLogged = false
+      const logRenderComplete = () => {
+        if (renderLogged) return
+        renderLogged = true
+        if (tableLoadSequence.current.get(documentId) !== requestId) return
+        void window.logger.write(
+          'info',
+          'TableDataLoad',
+          `表数据渲染完成: 文档=${documentId}, 表=${tableName}, 距发起=${Date.now() - startedAt}ms, 渲染耗时=${Date.now() - startedAt - requestElapsed}ms`,
+        )
+      }
+      // 双 rAF 记录首帧；窗口不可见时 rAF 会暂停，用定时器兜底保证日志可观测
+      setTimeout(logRenderComplete, 50)
+      requestAnimationFrame(() => {
+        requestAnimationFrame(logRenderComplete)
+      })
       setStatus(previous => ({
         ...previous,
-        recordCount: result.data?.total || 0,
+        recordCount: total > 0 ? total : 0,
       }))
+      // 首屏未同步统计总数时，后台补一次 COUNT，并更新分页总数
+      if (options.deferTotal && result.data.total < 0 && options.knownTotal === undefined) {
+        void window.database.countTableRows(connId, database, tableName)
+          .then(count => {
+            if (tableLoadSequence.current.get(documentId) !== requestId) return
+            if (!count.success || typeof count.data !== 'number') return
+            updateData(documentId, { total: count.data })
+            setStatus(previous => ({
+              ...previous,
+              recordCount: count.data as number,
+            }))
+            void window.logger.write(
+              'info',
+              'TableDataLoad',
+              `表总数异步补齐: 文档=${documentId}, 表=${tableName}, 总计=${count.data} 行, 距发起=${Date.now() - startedAt}ms`,
+            )
+          })
+          .catch(error => {
+            void window.logger.write(
+              'warn',
+              'TableDataLoad',
+              `表总数异步补齐失败: 文档=${documentId}, 表=${tableName}, 原因=${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            )
+          })
+      }
     } catch (error) {
       if (tableLoadSequence.current.get(documentId) !== requestId) return
       const errorMessage = error instanceof Error
@@ -4135,6 +4200,24 @@ function App() {
                     item => item.id === documentId && item.kind === 'data',
                   )
                   if (document?.kind === 'data') {
+                    // 纯翻页/排序/改页长时总数不变，复用已知总数避免重复全表 COUNT；
+                    // 筛选变化、提交后重载等场景仍需重新统计。
+                    const filtersChanged = (
+                      JSON.stringify(document.query.filters)
+                      !== JSON.stringify(query.filters)
+                    )
+                    const sortsChanged = (
+                      JSON.stringify(document.query.sorts)
+                      !== JSON.stringify(query.sorts)
+                    )
+                    const totalUnchanged = !filtersChanged && (
+                      sortsChanged
+                      || page !== document.page
+                      || pageSize !== document.pageSize
+                    )
+                    const knownTotal = totalUnchanged && document.total > 0
+                      ? document.total
+                      : undefined
                     void loadTableData(
                       document.id,
                       document.connId,
@@ -4143,6 +4226,7 @@ function App() {
                       page,
                       pageSize,
                       query,
+                      { deferTotal: knownTotal !== undefined, knownTotal },
                     )
                   }
                 }}

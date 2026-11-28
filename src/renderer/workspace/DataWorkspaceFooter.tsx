@@ -48,20 +48,25 @@ export default function DataWorkspaceFooter({
         {filterCount > 0 && <span>筛选 {filterCount}</span>}
       </div>
 
-      <Pagination
-        className="data-workspace__pagination"
-        current={page}
-        pageSize={pageSize}
-        total={total}
-        size="small"
-        showLessItems
-        showSizeChanger
-        pageSizeOptions={[20, 50, 100, 200, 500]}
-        showTotal={(count, range) => (
-          count > 0 ? `${range[0]}-${range[1]} / ${count}` : '0 条'
-        )}
-        onChange={onPageChange}
-      />
+      {total < 0 ? (
+        // 大表首屏异步统计总数期间，避免展示错误的 0 条
+        <span className="data-workspace__total-pending">总行数统计中…</span>
+      ) : (
+        <Pagination
+          className="data-workspace__pagination"
+          current={page}
+          pageSize={pageSize}
+          total={total}
+          size="small"
+          showLessItems
+          showSizeChanger
+          pageSizeOptions={[20, 50, 100, 200, 500]}
+          showTotal={(count, range) => (
+            count > 0 ? `${range[0]}-${range[1]} / ${count}` : '0 条'
+          )}
+          onChange={onPageChange}
+        />
+      )}
     </div>
   )
 }

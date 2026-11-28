@@ -566,6 +566,7 @@ app.whenReady().then(async () => {
     page,
     pageSize,
     query,
+    options,
   ) => {
     return connectionManager.getTableData(
       connId,
@@ -574,7 +575,18 @@ app.whenReady().then(async () => {
       page,
       pageSize,
       query,
+      options,
     )
+  })
+
+  // 首屏跳过大表 COUNT 后，由渲染进程异步补齐总数
+  registerIPC('database:countTableRows', async (
+    _event,
+    connId: string,
+    database: string,
+    tableName: string,
+  ) => {
+    return connectionManager.countTableRows(connId, database, tableName)
   })
 
   registerIPC('database:updateTableRows', async (

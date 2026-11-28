@@ -1412,9 +1412,9 @@ export class ConnectionManager {
     page: number,
     pageSize: number,
     query?: TableDataQuery,
+    options: { includeTotal?: boolean } = {},
   ): Promise<TableDataPage> {
-    const baseConnection = this.connections.get(connId)
-    if (!baseConnection) throw new Error('连接不存在')
+    if (!this.connections.get(connId)) throw new Error('连接不存在')
 
     const safePage = Math.max(1, Math.floor(page))
     const safePageSize = Math.min(500, Math.max(20, Math.floor(pageSize)))
@@ -1422,29 +1422,30 @@ export class ConnectionManager {
       'ConnectionManager',
       `读取表数据: 连接=${connId}, 数据库=${database}, 表=${tableName}, 页码=${safePage}, 每页=${safePageSize}, 排序=${query?.sorts?.length || 0}, 筛选=${query?.filters?.length || 0}`,
     )
-
-    const databases = await baseConnection.adapter.getDatabases(
-      baseConnection.connection,
-    )
-    if (baseConnection.connData.type !== 'SQLite' && !databases.includes(database)) {
-      throw new Error(`数据库不存在或当前账号不可访问: ${database}`)
+    // 分阶段计时：定位打开表数据时的耗时分布（库校验/连接/表清单/元数据/计数/数据）
+    const startedAt = Date.now()
+    let stageStartedAt = startedAt
+    const stageTimings: string[] = []
+    const markStage = (label: string) => {
+      const now = Date.now()
+      stageTimings.push(`${label}=${now - stageStartedAt}ms`)
+      stageStartedAt = now
     }
+
+    // 说明：不再在每次取数前预检“库/表是否存在”。
+    // 旧逻辑每翻一页/每次排序都会重新拉取库列表与整张表清单（远程约 100~900ms），
+    // 而库或表不存在时数据查询本身会返回明确错误，预检属于重复往返。
     const activeConn = await this.resolveActiveConnection(connId, database)
+    markStage('获取连接')
 
-    const tables = await activeConn.adapter.getTables(
-      activeConn.connection,
-      database,
-    )
-    if (!tables.includes(tableName)) {
-      throw new Error(`数据表不存在或当前账号不可访问: ${tableName}`)
-    }
-
-    const metadata = await activeConn.adapter.getTableMetadata(
+    // 打开数据页只需要字段信息，避免拉取索引、外键和 DDL
+    const fields = await activeConn.adapter.getTableFields(
       activeConn.connection,
       database,
       tableName,
     )
-    const primaryKeys = metadata.fields
+    markStage('元数据')
+    const primaryKeys = fields
       .filter(field => field.primary)
       .map(field => field.name)
     const tableRef = this.buildTableReference(
@@ -1455,7 +1456,7 @@ export class ConnectionManager {
     const builtQuery = buildTableDataQuery({
       databaseType: activeConn.connData.type,
       tableReference: tableRef,
-      fields: metadata.fields,
+      fields,
       page: safePage,
       pageSize: safePageSize,
       query,
@@ -1469,31 +1470,39 @@ export class ConnectionManager {
       : database
 
     // 单连接适配器（尤其 tedious）不允许并发请求，分页查询按顺序执行。
-    const countResult = await activeConn.adapter.executeSQL(
-      activeConn.connection,
-      executionDatabase,
-      builtQuery.countSql,
-      builtQuery.parameters,
-    )
+    // 首屏可通过 includeTotal=false 跳过全表 COUNT，由前端异步补齐总数。
+    const includeTotal = options.includeTotal !== false
+    let countResult: Awaited<ReturnType<typeof activeConn.adapter.executeSQL>>
+      | undefined
+    if (includeTotal) {
+      countResult = await activeConn.adapter.executeSQL(
+        activeConn.connection,
+        executionDatabase,
+        builtQuery.countSql,
+        builtQuery.parameters,
+      )
+      markStage('总数查询')
+      if (!countResult.success) {
+        throw new Error(countResult.message)
+      }
+    }
     const dataResult = await activeConn.adapter.executeSQL(
       activeConn.connection,
       executionDatabase,
       builtQuery.dataSql,
       builtQuery.parameters,
     )
-    if (!countResult.success) {
-      throw new Error(countResult.message)
-    }
+    markStage('数据查询')
     if (!dataResult.success) {
       throw new Error(dataResult.message)
     }
 
-    const totalValue = countResult.rows?.[0]?.__sqltool_total
+    const totalValue = countResult?.rows?.[0]?.__sqltool_total
     const result = {
-      columns: dataResult.columns || metadata.fields.map(field => field.name),
-      fields: metadata.fields,
+      columns: dataResult.columns || fields.map(field => field.name),
+      fields,
       rows: dataResult.rows || [],
-      total: Number(totalValue || 0),
+      total: includeTotal ? Number(totalValue || 0) : -1,
       page: safePage,
       pageSize: safePageSize,
       primaryKeys,
@@ -1501,9 +1510,46 @@ export class ConnectionManager {
     }
     logger.info(
       'ConnectionManager',
-      `表数据读取完成: 表=${tableName}, 当前页=${result.rows.length} 行, 总计=${result.total} 行, 可编辑=${result.editable ? '是' : '否'}`,
+      `表数据读取完成: 表=${tableName}, 当前页=${result.rows.length} 行, 总计=${result.total < 0 ? '异步统计中' : result.total} 行, 可编辑=${result.editable ? '是' : '否'}, 阶段=${stageTimings.join(', ')}, 总耗时=${Date.now() - startedAt}ms`,
     )
     return result
+  }
+
+  /**
+   * 异步统计表总行数（仅用于打开表数据后的后台补齐）。
+   * 不携带筛选/排序，不拉取元数据，避免阻塞首屏。
+   */
+  async countTableRows(
+    connId: string,
+    database: string,
+    tableName: string,
+  ): Promise<number> {
+    const baseConnection = this.connections.get(connId)
+    if (!baseConnection) throw new Error('连接不存在')
+    const startedAt = Date.now()
+    const activeConn = await this.resolveActiveConnection(connId, database)
+    const tableRef = this.buildTableReference(
+      activeConn.connData.type,
+      database,
+      tableName,
+    )
+    const executionDatabase = activeConn.connData.type === 'PostgreSQL'
+      ? ''
+      : database
+    const result = await activeConn.adapter.executeSQL(
+      activeConn.connection,
+      executionDatabase,
+      `SELECT COUNT(*) AS __sqltool_total FROM ${tableRef}`,
+    )
+    if (!result.success) {
+      throw new Error(result.message)
+    }
+    const total = Number(result.rows?.[0]?.__sqltool_total || 0)
+    logger.info(
+      'ConnectionManager',
+      `表总数统计完成: 连接=${connId}, 数据库=${database}, 表=${tableName}, 总计=${total} 行, 耗时=${Date.now() - startedAt}ms`,
+    )
+    return total
   }
 
   private buildTableReference(
