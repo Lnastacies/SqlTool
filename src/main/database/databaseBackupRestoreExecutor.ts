@@ -82,6 +82,23 @@ function isManagedForeignKeyStatement(statement: string): boolean {
   )
 }
 
+/**
+ * mysqldump 会在文件头写入 GTID / 二进制日志开关等"记账语句"。
+ * 它们不影响导入结果，但 MariaDB 等服务端没有这些系统变量，
+ * 执行会直接报错（如 Unknown system variable 'GTID_PURGED'），
+ * 默认"遇错即停"时会导致整份备份在第 3 条就中断，因此统一跳过。
+ */
+function isMysqlDumpHousekeepingStatement(statement: string): boolean {
+  const sql = executableSql(statement)
+  if (!sql) return false
+  return (
+    /^SET\s+@@(?:GLOBAL\.|SESSION\.)?(?:GTID_PURGED|GTID_EXECUTED|GTID_NEXT)\b/i
+      .test(sql)
+    || /^SET\s+@@(?:GLOBAL\.|SESSION\.)?SQL_LOG_BIN\b/i.test(sql)
+    || /^SET\s+@MYSQLDUMP_TEMP_LOG_BIN\b/i.test(sql)
+  )
+}
+
 function identityInsertState(
   statement: string,
 ): { key: string; offStatement: string; enabled: boolean } | undefined {
@@ -121,8 +138,15 @@ export async function executeDatabaseBackupRestore(
     )
   }
   const parsedStatements = splitSqlScript(sql)
-  const statements = parsedStatements.filter(
+  const executableStatements = parsedStatements.filter(
     statement => !isManagedForeignKeyStatement(statement),
+  )
+  // 跳过 mysqldump 的 GTID/日志开关等记账语句，避免导入在文件头就中断
+  const skippedHousekeeping = executableStatements.filter(
+    isMysqlDumpHousekeepingStatement,
+  )
+  const statements = executableStatements.filter(
+    statement => !isMysqlDumpHousekeepingStatement(statement),
   )
   if (statements.length === 0) throw new Error('备份文件中没有可执行 SQL')
   const useTransaction = request.useTransaction !== false
@@ -132,14 +156,23 @@ export async function executeDatabaseBackupRestore(
 
   logger.info(
     'DatabaseBackup',
-    `开始还原备份: 数据库=${database}, 文件=${fileName}, 语句=${statements.length}, 托管外键语句=${parsedStatements.length - statements.length}, 遇错继续=${request.continueOnError}, 事务=${useTransaction}`,
+    `开始还原备份: 数据库=${database}, 文件=${fileName}, 语句=${statements.length}, 托管外键语句=${parsedStatements.length - statements.length - skippedHousekeeping.length}, 跳过兼容语句=${skippedHousekeeping.length}, 遇错继续=${request.continueOnError}, 事务=${useTransaction}`,
   )
+  if (skippedHousekeeping.length > 0) {
+    // 记录跳过明细，便于确认 GTID 之类的语句确实被忽略而不是执行失败
+    logger.info(
+      'DatabaseBackup',
+      `已跳过 mysqldump 兼容语句: 数据库=${database}, 数量=${skippedHousekeeping.length}, 样例=${executableSql(skippedHousekeeping[0]).slice(0, 120).replace(/\s+/g, ' ')}`,
+    )
+  }
   report({
     operationId: request.operationId,
     phase: 'restore',
     percent: 2,
     level: 'info',
-    message: `已解析 ${statements.length} 条 SQL，开始还原`,
+    message: skippedHousekeeping.length > 0
+      ? `已解析 ${statements.length} 条 SQL（跳过 ${skippedHousekeeping.length} 条 mysqldump 兼容语句），开始还原`
+      : `已解析 ${statements.length} 条 SQL，开始还原`,
   })
 
   let completedStatements = 0
@@ -314,7 +347,7 @@ export async function executeDatabaseBackupRestore(
 
   logger.info(
     'DatabaseBackup',
-    `备份还原完成: 数据库=${database}, 成功=${completedStatements}, 失败=${failedStatements}`,
+    `备份还原完成: 数据库=${database}, 成功=${completedStatements}, 失败=${failedStatements}, 跳过兼容语句=${skippedHousekeeping.length}`,
   )
   report({
     operationId: request.operationId,
