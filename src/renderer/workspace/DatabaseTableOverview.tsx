@@ -213,7 +213,24 @@ export default function DatabaseTableOverview({
               title={action.label}
               aria-label={action.label}
               disabled={loading || (action.requiresSelection && !selectedName)}
-              onClick={() => onTableAction(action, selectedName || undefined)}
+              onClick={() => {
+                // 有勾选行时，删除/清空也按选中集合走批量确认。
+                // 否则工具栏只作用于“最后点选”的单行，容易与批量操作区混淆，
+                // 出现“勾选多张却只删掉一张”的情况。
+                const batchAction: TableBatchAction | null = action.id === 'delete'
+                  ? 'delete'
+                  : action.id === 'truncate' ? 'truncate' : null
+                if (batchAction && selectedNames.length > 0) {
+                  void window.logger.write(
+                    'info',
+                    'TableBatch',
+                    `工具栏${action.label}按已选集合执行: 数据库=${database}, 已选=${selectedNames.length}, 表=${selectedNames.slice(0, 10).join(',')}${selectedNames.length > 10 ? ' 等' : ''}`,
+                  )
+                  onBatchAction(batchAction, [...selectedNames])
+                  return
+                }
+                onTableAction(action, selectedName || undefined)
+              }}
             >
               {action.icon}
               <span>{action.label}</span>
