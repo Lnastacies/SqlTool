@@ -16,6 +16,14 @@ interface ChangelogDialogProps {
 // 版本更新记录数据（最新版本排在最前）
 const CHANGELOG_VERSIONS: ChangelogItem[] = [
   {
+    version: 'v1.1.11',
+    date: '2026-11-29',
+    changes: [
+      '新增：表数据表头支持拖拽调整列宽，双击列分隔线可恢复默认宽度',
+      '新增：单元格内容过长时，悬停可查看全文，双击单元格可弹窗完整查看',
+    ],
+  },
+  {
     version: 'v1.1.10',
     date: '2026-11-29',
     changes: [
@@ -149,7 +157,7 @@ const CHANGELOG_VERSIONS: ChangelogItem[] = [
 ]
 
 // 兜底版本号（IPC 获取失败时使用），需与 package.json 版本保持一致
-const FALLBACK_VERSION = 'v1.1.10'
+const FALLBACK_VERSION = 'v1.1.11'
 
 function ChangelogDialog({ open, currentVersion, onClose }: ChangelogDialogProps) {
   // 运行时版本号：优先使用外部传入，否则从主进程拉取 package.json 版本
