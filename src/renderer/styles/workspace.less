@@ -1788,6 +1788,50 @@
   white-space: nowrap;
 }
 
+// 可拖拽列宽的表头：允许分隔线越过单元格右边界，扩大拖拽热区
+.data-workspace__grid th.data-column-resizable-header {
+  position: relative;
+  overflow: visible;
+}
+
+.data-column-resizer {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.data-column-resizer::after {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 3px;
+  width: 1px;
+  background: var(--primary);
+  content: '';
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.data-column-resizable-header:hover .data-column-resizer::after,
+.data-column-resizer:active::after {
+  opacity: 1;
+}
+
+// 拖拽过程中禁止选中文本，并保持列宽光标
+body.data-column-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+body.data-column-resizing * {
+  cursor: col-resize !important;
+}
+
 .data-primary-key {
   color: #c57c16;
   font-size: 8px;
@@ -1882,6 +1926,31 @@
 .cell-null {
   color: #9a6fb0;
   font-style: italic;
+}
+
+// 单元格文本单行省略：完整内容通过 title 悬停与双击弹窗查看
+.cell-value-text {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// 长文本查看弹窗：保留换行并允许横向滚动查看超长单行内容
+.cell-value-preview {
+  max-height: 60vh;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  color: var(--text);
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-soft);
+  overflow-wrap: anywhere;
 }
 
 .cell-default {
