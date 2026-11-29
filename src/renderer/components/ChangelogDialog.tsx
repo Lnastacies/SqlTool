@@ -16,6 +16,13 @@ interface ChangelogDialogProps {
 // 版本更新记录数据（最新版本排在最前）
 const CHANGELOG_VERSIONS: ChangelogItem[] = [
   {
+    version: 'v1.1.10',
+    date: '2026-11-29',
+    changes: [
+      '修复：表清单勾选多张表后，点击工具栏的「删除表」或「清空表」会按已选集合批量执行，不再只处理最后点选的一张',
+    ],
+  },
+  {
     version: 'v1.1.9',
     date: '2026-11-29',
     changes: [
@@ -142,7 +149,7 @@ const CHANGELOG_VERSIONS: ChangelogItem[] = [
 ]
 
 // 兜底版本号（IPC 获取失败时使用），需与 package.json 版本保持一致
-const FALLBACK_VERSION = 'v1.1.9'
+const FALLBACK_VERSION = 'v1.1.10'
 
 function ChangelogDialog({ open, currentVersion, onClose }: ChangelogDialogProps) {
   // 运行时版本号：优先使用外部传入，否则从主进程拉取 package.json 版本
