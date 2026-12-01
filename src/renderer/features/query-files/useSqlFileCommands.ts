@@ -5,6 +5,7 @@ import type {
   QueryWorkspaceDocument,
   WorkspaceDocument,
 } from '../../workspace/workspaceTypes'
+import { getEditorValue } from '../../monaco/editorRegistry'
 
 export interface OpenQueryFileInput {
   connId: string
@@ -92,10 +93,20 @@ export function useSqlFileCommands({
     forceDialog = false,
   ) => {
     try {
+      // 输入期间内容优先保存在编辑器本地，保存时读取编辑器最新值，避免漏存最后几次输入
+      const latestSql = getEditorValue(document.id)
+      const content = latestSql ?? document.sql
+      if (latestSql !== undefined && latestSql !== document.sql) {
+        void window.logger.write(
+          'info',
+          'SqlFile',
+          `保存 SQL 时使用编辑器最新内容: 文档=${document.name}, 状态长度=${document.sql.length}, 编辑器长度=${latestSql.length}`,
+        )
+      }
       const response = await window.sqlFile.save({
         filePath: forceDialog ? undefined : document.filePath,
         suggestedName: document.name,
-        content: document.sql,
+        content,
         forceDialog,
       })
       if (!response.success || !response.data) {
@@ -110,6 +121,7 @@ export function useSqlFileCommands({
         filePath: response.data.filePath,
         name: response.data.name,
         dirty: false,
+        ...(latestSql !== undefined ? { sql: latestSql } : {}),
       })
       await refreshRecentFiles()
       message.success(`已保存 ${response.data.name}`)

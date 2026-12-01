@@ -1,18 +1,33 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { message } from 'antd'
 import Editor from '@monaco-editor/react'
-import type { OnMount } from '@monaco-editor/react'
-import type { editor } from 'monaco-editor'
 import type { ConnectionData } from '../types'
 import type { QueryExecutionMode } from './queryExecutionSql'
 import QueryResultPanel from './QueryResultPanel'
 import QueryWorkspaceToolbar from './QueryWorkspaceToolbar'
 import type { QueryWorkspaceDocument } from './workspaceTypes'
 import { buildQueryResultCsv } from './queryResultCsv'
-import {
-  registerEditor,
-  unregisterEditor,
-} from '../monaco/editorRegistry'
+import { useQueryEditor } from './useQueryEditor'
+
+/** 编辑器配置保持常量引用，避免父组件重渲染时反复 updateOptions。 */
+const QUERY_EDITOR_OPTIONS = {
+  minimap: { enabled: false },
+  fontSize: 13,
+  fontFamily: "'Consolas', 'Monaco', 'Courier New', monospace",
+  wordWrap: 'on' as const,
+  automaticLayout: true,
+  scrollBeyondLastLine: false,
+  tabSize: 4,
+  insertSpaces: false,
+  // 输入过程中即时弹出补全（关键字/函数/片段/表名/列名）
+  quickSuggestions: { other: true, comments: false, strings: true },
+  suggestOnTriggerCharacters: true,
+  acceptSuggestionOnEnter: 'on' as const,
+  tabCompletion: 'on' as const,
+  wordBasedSuggestions: 'currentDocument' as const,
+  // 防止补全弹窗被编辑器容器的 overflow 裁切
+  fixedOverflowWidgets: true,
+}
 
 interface QueryWorkspaceProps {
   document: QueryWorkspaceDocument
@@ -45,27 +60,23 @@ export default function QueryWorkspace({
   onUpdate,
 }: QueryWorkspaceProps) {
   const [databases, setDatabases] = useState<string[]>([])
-  const cursorListener = useRef<{ dispose: () => void }>()
-  /** 保存当前 mount 的 Monaco editor 实例，便于卸载时注销注册。 */
-  const editorRef = useRef<editor.IStandaloneCodeEditor>()
 
-  // 卸载时清理 cursor 监听与编辑器注册表引用，避免内存泄漏与重复注册警告
-  useEffect(() => () => {
-    cursorListener.current?.dispose()
-    if (editorRef.current) {
-      unregisterEditor(document.id, editorRef.current)
-      editorRef.current = undefined
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  // 编辑器内容本地持有，仅在首次输入/失焦/卸载等关键节点同步到全局状态，
+  // 避免每个字符触发 App 级重渲染导致输入卡顿
+  const handleCommitSql = useCallback((
+    patch: { sql: string; dirty: boolean },
+  ) => {
+    onUpdate(document.id, patch)
+  }, [document.id, onUpdate])
 
-  // 切换文档（id 变化）时需将之前的 editor 注销，避免注册表指向错误实例
-  useEffect(() => () => {
-    if (editorRef.current) {
-      unregisterEditor(document.id, editorRef.current)
-      editorRef.current = undefined
-    }
-  }, [document.id])
+  const { handleEditorMount, handleEditorChange } = useQueryEditor({
+    documentId: document.id,
+    sql: document.sql,
+    dirty: document.dirty,
+    connId: document.connId,
+    database: document.database,
+    onCommitSql: handleCommitSql,
+  })
 
   useEffect(() => {
     if (!document.connId || !activeConnections.has(document.connId)) {
@@ -94,29 +105,7 @@ export default function QueryWorkspace({
     return () => {
       cancelled = true
     }
-  }, [activeConnections, document.connId])
-
-  const handleEditorMount: OnMount = (editor) => {
-    // 先记录引用，后续 useEffect 清理时使用
-    editorRef.current = editor as editor.IStandaloneCodeEditor
-    // 注册到模块级注册表，使顶部命令系统可跨组件分发 undo/redo/find/replace 等动作
-    registerEditor(document.id, editor as editor.IStandaloneCodeEditor)
-    cursorListener.current?.dispose()
-    const updateExecutionContext = () => {
-      const model = editor.getModel()
-      const selection = editor.getSelection()
-      const position = editor.getPosition()
-      if (!model || !selection || !position) return
-      onUpdate(document.id, {
-        selectedSql: model.getValueInRange(selection),
-        cursorOffset: model.getOffsetAt(position),
-      })
-    }
-    cursorListener.current = editor.onDidChangeCursorSelection(
-      updateExecutionContext,
-    )
-    updateExecutionContext()
-  }
+  }, [activeConnections, document.connId, document.id])
 
   const handleExportResult = useCallback(() => {
     // 优先导出当前选中的结果集，否则取最近一次执行的结果
@@ -172,23 +161,11 @@ export default function QueryWorkspace({
           height="100%"
           language="sql"
           theme="vs-dark"
-          value={document.sql}
+          // 非受控初始化：输入过程由 Monaco 内部维护，避免受控值回流造成光标跳动与重渲染
+          defaultValue={document.sql}
           onMount={handleEditorMount}
-          onChange={(value) => {
-            if (value !== undefined) {
-              onUpdate(document.id, { sql: value, dirty: true })
-            }
-          }}
-          options={{
-            minimap: { enabled: false },
-            fontSize: 13,
-            fontFamily: "'Consolas', 'Monaco', 'Courier New', monospace",
-            wordWrap: 'on',
-            automaticLayout: true,
-            scrollBeyondLastLine: false,
-            tabSize: 4,
-            insertSpaces: false,
-          }}
+          onChange={handleEditorChange}
+          options={QUERY_EDITOR_OPTIONS}
         />
       </div>
 

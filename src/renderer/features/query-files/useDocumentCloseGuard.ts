@@ -4,6 +4,7 @@ import type {
   WorkspaceDocument,
 } from '../../workspace/workspaceTypes'
 import type { CloseDecision } from './UnsavedChangesDialog'
+import { getEditorValue } from '../../monaco/editorRegistry'
 
 interface DocumentCloseGuardOptions {
   documents: WorkspaceDocument[]
@@ -56,10 +57,19 @@ export function useDocumentCloseGuard({
   }, [])
 
   const closeOne = useCallback(async (document: WorkspaceDocument) => {
-    if (document.dirty) {
+    // 编辑器内容为最新数据源：即使输入尚未同步到全局状态，也要识别出未保存修改
+    const latestSql = document.kind === 'query'
+      ? getEditorValue(document.id)
+      : undefined
+    const editorChanged = document.kind === 'query'
+      && latestSql !== undefined
+      && latestSql !== document.sql
+    if (document.dirty || editorChanged) {
       await writeCloseLog(
         'info',
-        `检测到未保存文档: 文档=${document.name}, 类型=${document.kind}`,
+        `检测到未保存文档: 文档=${document.name}, 类型=${document.kind}, 来源=${
+          document.dirty ? '状态标记' : '编辑器内容差异'
+        }`,
       )
       const decision = await requestDecision(document)
       await writeCloseLog(

@@ -142,6 +142,7 @@ import {
 } from './workspace/queryExecutionSql'
 import {
   executeEditorAction,
+  getEditorContentSnapshot,
   type EditorActionId,
 } from './monaco/editorRegistry'
 import {
@@ -1452,12 +1453,30 @@ function App() {
   ) => {
     const tab = queryTabs.find(t => t.id === tabId)
     if (!tab || tab.executionState !== 'idle') return
+    // 输入期间 SQL 内容优先保存在编辑器本地，执行前直接读取编辑器最新内容，
+    // 避免「刚输入的内容尚未同步到全局状态」导致执行旧 SQL
+    const editorSnapshot = getEditorContentSnapshot(tab.id)
+    const latestSql = editorSnapshot?.value ?? tab.sql
+    const latestSelectedSql = editorSnapshot?.selectedText ?? tab.selectedSql
+    const latestCursorOffset = editorSnapshot?.cursorOffset ?? tab.cursorOffset
     const executionSql = resolveQueryExecutionSql(
-      tab.sql,
-      tab.selectedSql,
-      tab.cursorOffset,
+      latestSql,
+      latestSelectedSql,
+      latestCursorOffset,
       mode,
     )
+    if (editorSnapshot && latestSql !== tab.sql) {
+      void window.logger.write(
+        'info',
+        'QueryWorkspace',
+        `执行前读取编辑器最新内容: 会话=${tab.id}, 状态SQL长度=${tab.sql.length}, 编辑器SQL长度=${latestSql.length}`,
+      )
+      updateQuery(tabId, {
+        sql: latestSql,
+        selectedSql: latestSelectedSql,
+        cursorOffset: latestCursorOffset,
+      })
+    }
     if (!executionSql) {
       message.info('当前没有可执行的 SQL 语句')
       return

@@ -93,6 +93,42 @@ export function getEditor(
   return editors.get(documentId)
 }
 
+/** 编辑器内容与选区快照，用于执行/保存时读取最新内容而非 React 状态快照。 */
+export interface EditorContentSnapshot {
+  value: string
+  selectedText: string
+  cursorOffset: number
+}
+
+/** 读取编辑器当前完整内容（编辑器未挂载时返回 undefined）。 */
+export function getEditorValue(documentId?: string): string | undefined {
+  const editorInstance = getEditor(documentId)
+  const model = editorInstance?.getModel()
+  return model ? model.getValue() : undefined
+}
+
+/**
+ * 读取编辑器当前内容与选中片段。
+ *
+ * 设计背景：SQL 输入不再逐键写回全局状态，执行/保存时必须直接向编辑器取最新值，
+ * 否则会出现“刚输入的内容未被执行/保存”的问题。
+ */
+export function getEditorContentSnapshot(
+  documentId?: string,
+): EditorContentSnapshot | undefined {
+  const editorInstance = getEditor(documentId)
+  if (!editorInstance) return undefined
+  const model = editorInstance.getModel()
+  if (!model) return undefined
+  const selection = editorInstance.getSelection()
+  const position = editorInstance.getPosition()
+  return {
+    value: model.getValue(),
+    selectedText: selection ? model.getValueInRange(selection) : '',
+    cursorOffset: position ? model.getOffsetAt(position) : 0,
+  }
+}
+
 /**
  * 执行编辑器内置动作，并将执行结果写入日志便于排查。
  *
