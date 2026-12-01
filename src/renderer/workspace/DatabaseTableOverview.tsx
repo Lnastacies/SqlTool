@@ -37,6 +37,10 @@ interface DatabaseTableOverviewProps {
   ) => void
   onBatchAction: (action: TableBatchAction, tableNames: string[]) => void
   onBatchExport: (tableNames: string[]) => void
+  /** 顶部导入向导：无需先选表，进入全量目标表选择 */
+  onOpenImportWizard: () => void
+  /** 顶部导出向导：无勾选时进入全量表勾选 */
+  onOpenExportWizard: () => void
   onRefresh: () => void
 }
 
@@ -51,6 +55,8 @@ export default function DatabaseTableOverview({
   onTableAction,
   onBatchAction,
   onBatchExport,
+  onOpenImportWizard,
+  onOpenExportWizard,
   onRefresh,
 }: DatabaseTableOverviewProps) {
   const [searchText, setSearchText] = useState('')
@@ -212,8 +218,33 @@ export default function DatabaseTableOverview({
               type="button"
               title={action.label}
               aria-label={action.label}
-              disabled={loading || (action.requiresSelection && !selectedName)}
+              disabled={loading || (
+                action.requiresSelection
+                && !selectedName
+                && action.id !== 'import'
+                && action.id !== 'export'
+              )}
               onClick={() => {
+                // 顶部导入/导出向导独立入口：
+                // - 导入：无需先选表，进入全量目标表选择；
+                // - 导出：已有勾选时只导出勾选表，否则进入全量表勾选。
+                if (action.id === 'import') {
+                  onOpenImportWizard()
+                  return
+                }
+                if (action.id === 'export') {
+                  if (selectedNames.length > 0) {
+                    void window.logger.write(
+                      'info',
+                      'TableBatch',
+                      `顶部导出按已勾选集合执行: 数据库=${database}, 已选=${selectedNames.length}`,
+                    )
+                    onBatchExport([...selectedNames])
+                    return
+                  }
+                  onOpenExportWizard()
+                  return
+                }
                 // 有勾选行时，删除/清空也按选中集合走批量确认。
                 // 否则工具栏只作用于“最后点选”的单行，容易与批量操作区混淆，
                 // 出现“勾选多张却只删掉一张”的情况。

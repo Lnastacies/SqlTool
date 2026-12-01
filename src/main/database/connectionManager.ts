@@ -1331,12 +1331,26 @@ export class ConnectionManager {
     try {
       const prepared = []
       for (const item of request.objects) {
-        const { activeConn, metadata } = await this.resolveExistingDataObject(
-          connId,
-          database,
-          item.name,
-          item.objectType,
-        )
+        const objectLabel = item.objectType === 'view' ? '视图' : '表'
+        let activeConn: ActiveConnection
+        let metadata: TableMetadata
+        try {
+          const resolved = await this.resolveExistingDataObject(
+            connId,
+            database,
+            item.name,
+            item.objectType,
+          )
+          activeConn = resolved.activeConn
+          metadata = resolved.metadata
+        } catch (error) {
+          throw this.buildTableExportReadError(
+            objectLabel,
+            item.name,
+            error instanceof Error ? error.message : String(error),
+            'metadata',
+          )
+        }
         const availableColumns = new Set(
           metadata.fields.map(field => field.name),
         )
@@ -1427,6 +1441,42 @@ export class ConnectionManager {
     }
   }
 
+  /**
+   * 导出读取失败时补齐对象与阶段信息。
+   * InnoDB 表损坏/表空间缺失（error 168、doesn't exist in engine、CHECK TABLE 返回 Corrupt）
+   * 属于数据库侧数据问题，直接透出“未知错误”无法定位，需要明确提示先检查并修复表。
+   */
+  private buildTableExportReadError(
+    objectLabel: string,
+    objectName: string,
+    message: string,
+    phase: 'metadata' | 'count' | 'data',
+  ): Error {
+    const detail = (message || '').trim() || '未知错误'
+    const corrupted = /doesn't exist in engine/i.test(detail)
+      || /storage engine InnoDB/i.test(detail)
+      || /is marked as crashed/i.test(detail)
+      || /(error 168|innodb.*corrupt|corrupt.*innodb)/i.test(detail)
+    if (corrupted) {
+      logger.error(
+        'ConnectionManager',
+        `导出对象在 InnoDB 中不可读: 类型=${objectLabel}, 对象=${objectName}, 阶段=${phase}, 详情=${detail}`,
+      )
+      return new Error(
+        `${objectLabel}“${objectName}”在 InnoDB 引擎中不可读（索引损坏或表空间缺失），无法导出。`
+        + '请先在数据库中执行 CHECK TABLE 确认，'
+        + '再通过 REPAIR TABLE 或从备份恢复后重试。'
+        + `原始错误：${detail}`,
+      )
+    }
+    const action = phase === 'metadata'
+      ? '结构'
+      : phase === 'count' ? '数据总行数' : '数据'
+    return new Error(
+      `读取${objectLabel}“${objectName}”${action}失败：${detail}`,
+    )
+  }
+
   private async createTableExportSource(
     activeConn: ActiveConnection,
     database: string,
@@ -1457,7 +1507,14 @@ export class ConnectionManager {
       countQuery.countSql,
       countQuery.parameters,
     )
-    if (!countResult.success) throw new Error(countResult.message)
+    if (!countResult.success) {
+      throw this.buildTableExportReadError(
+        objectLabel,
+        objectName,
+        countResult.message,
+        'count',
+      )
+    }
     const totalRows = Number(countResult.rows?.[0]?.__sqltool_total || 0)
     if (!Number.isFinite(totalRows) || totalRows < 0) {
       throw new Error(`无法读取${objectLabel}“${objectName}”的数据总行数`)
@@ -1488,7 +1545,14 @@ export class ConnectionManager {
           query.dataSql,
           query.parameters,
         )
-        if (!pageResult.success) throw new Error(pageResult.message)
+        if (!pageResult.success) {
+          throw this.buildTableExportReadError(
+            objectLabel,
+            objectName,
+            pageResult.message,
+            'data',
+          )
+        }
         const rows = (pageResult.rows || []).map(row => Object.fromEntries(
           columns.map(column => [column, row[column]]),
         ))

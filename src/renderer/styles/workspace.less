@@ -2351,6 +2351,26 @@ body.data-column-resizing * {
   font-size: 12px;
 }
 
+/*
+ * 导出弹窗通过 Portal 挂到 body 下，不在 .sqltool-layout 内，
+ * 无法继承 layout 上定义的主题变量，导致 --primary/--surface 等全部为空：
+ * 选中卡片背景与边框失效，看起来和未选中完全一样。
+ * 这里给弹窗补齐浅色主题变量，保证弹窗内所有 table-export 样式正常生效。
+ */
+.table-export-modal {
+  --chrome: #f3f3f3;
+  --chrome-strong: #ebebeb;
+  --surface: #ffffff;
+  --surface-muted: #f8f8f8;
+  --border: #d9d9d9;
+  --border-soft: #e8e8e8;
+  --text: #252525;
+  --text-muted: #6f6f6f;
+  --primary: #1684d8;
+  --primary-soft: #dceeff;
+  --hover: #edf5fc;
+}
+
 .table-export-modal .ant-modal-body {
   padding-top: 10px;
   overflow-x: hidden;
@@ -2436,6 +2456,7 @@ body.data-column-resizing * {
 }
 
 .table-export__formats .ant-radio-button-wrapper {
+  position: relative;
   display: flex;
   height: 64px;
   padding: 8px 10px;
@@ -2466,10 +2487,41 @@ body.data-column-resizing * {
   display: none;
 }
 
-.table-export__formats .ant-radio-button-wrapper-checked {
-  background: var(--primary-soft);
+/* 选中态需要用 !important 压过 antd Radio.Button 的默认选中样式，
+   并叠加勾选角标，避免只有点击反馈、看不出当前选中的格式 */
+.table-export__formats .ant-radio-button-wrapper-checked,
+.table-export__formats .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled) {
+  color: var(--primary) !important;
+  background: var(--primary-soft) !important;
   border-color: var(--primary) !important;
-  box-shadow: inset 0 0 0 1px var(--primary) !important;
+  box-shadow: inset 0 0 0 2px var(--primary) !important;
+}
+
+.table-export__formats .ant-radio-button-wrapper-checked::after {
+  content: '✓';
+  position: absolute;
+  top: 3px;
+  right: 6px;
+  display: flex;
+  width: 16px;
+  height: 16px;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  background: var(--primary);
+  border-radius: 50%;
+  align-items: center;
+  justify-content: center;
+}
+
+.table-export__formats .ant-radio-button-wrapper-checked strong {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.table-export__formats .ant-radio-button-wrapper-checked .table-export__format-icon {
+  color: var(--primary);
 }
 
 .table-export__format-icon {

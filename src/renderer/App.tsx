@@ -600,6 +600,15 @@ interface TableExportDialogState {
   fieldsLoading?: boolean
 }
 
+/**
+ * 导出入口范围。
+ * - all：读取整库对象，可选择全量（selectAll）或指定预选；
+ * - only：仅导出指定对象，其余表不加载、不显示，避免单表导出回到全量表勾选。
+ */
+type TableExportScope =
+  | { mode: 'all'; selectAll?: boolean; initialSelection?: string[] }
+  | { mode: 'only'; names: string[] }
+
 /** 表清单批量操作状态：确认 → 执行中 → 结果汇总 */
 interface TableBatchState {
   action: TableBatchAction
@@ -2590,40 +2599,65 @@ function App() {
     connId: string,
     database: string,
     objectType: DatabaseExportObjectType,
-    initialSelection?: string[],
+    scope: TableExportScope = { mode: 'all' },
   ) => {
     const startedAt = Date.now()
+    // 指定对象入口（单表右键 / 勾选批量导出）锁定对象集合，不再读取整库清单
+    const lockedNames = scope.mode === 'only'
+      ? Array.from(new Set(scope.names.filter(Boolean)))
+      : undefined
     void window.logger.write(
       'info',
       'TableTransfer',
-      `开始打开导出向导: 连接=${connId}, 数据库=${database}, 类型=${objectType}, 预选=${initialSelection?.join(',') || '无'}`,
+      `开始打开导出向导: 连接=${connId}, 数据库=${database}, 类型=${objectType}, 范围=${lockedNames ? `指定${lockedNames.length}个对象` : '全部对象'}`,
     )
-    // 第一步只取对象名（一次查询），让向导先显示；字段随后分批异步补齐，
-    // 避免像旧逻辑那样等整库所有表的元数据全部返回才弹窗。
-    const namesStartedAt = Date.now()
-    const nameResult = objectType === 'view'
-      ? await window.database.getViews(connId, database)
-      : await window.database.getTables(connId, database)
-    if (!nameResult.success || !nameResult.data) {
-      throw new Error(
-        nameResult.error?.detail
-        || nameResult.error?.message
-        || '读取导出对象失败',
+    let names: string[]
+    let initialSelection: string[] | undefined
+    if (lockedNames) {
+      if (lockedNames.length === 0) {
+        throw new Error(objectType === 'view'
+          ? '没有可导出的视图'
+          : '没有可导出的表')
+      }
+      names = lockedNames
+      initialSelection = names
+      void window.logger.write(
+        'info',
+        'TableTransfer',
+        `导出对象已锁定: 数据库=${database}, 类型=${objectType}, 对象数=${names.length}, 对象=${names.slice(0, 10).join(',')}${names.length > 10 ? ' 等' : ''}`,
+      )
+    } else {
+      // 第一步只取对象名（一次查询），让向导先显示；字段随后分批异步补齐，
+      // 避免像旧逻辑那样等整库所有表的元数据全部返回才弹窗。
+      const namesStartedAt = Date.now()
+      const nameResult = objectType === 'view'
+        ? await window.database.getViews(connId, database)
+        : await window.database.getTables(connId, database)
+      if (!nameResult.success || !nameResult.data) {
+        throw new Error(
+          nameResult.error?.detail
+          || nameResult.error?.message
+          || '读取导出对象失败',
+        )
+      }
+      names = nameResult.data.map(item => (
+        typeof item === 'string' ? item : (item as { name: string }).name
+      ))
+      if (names.length === 0) {
+        throw new Error(objectType === 'view'
+          ? '当前数据库中没有可导出的视图'
+          : '当前数据库中没有可导出的表')
+      }
+      // 全量入口默认勾选全部对象；保留 initialSelection 供按需预选
+      initialSelection = scope.mode === 'all' && scope.selectAll
+        ? [...names]
+        : scope.mode === 'all' ? scope.initialSelection : undefined
+      void window.logger.write(
+        'info',
+        'TableTransfer',
+        `导出向导对象名加载完成: 数据库=${database}, 类型=${objectType}, 对象数=${names.length}, 默认勾选=${initialSelection?.length ?? 0}, 耗时=${Date.now() - namesStartedAt}ms`,
       )
     }
-    const names = nameResult.data.map(item => (
-      typeof item === 'string' ? item : (item as { name: string }).name
-    ))
-    if (names.length === 0) {
-      throw new Error(objectType === 'view'
-        ? '当前数据库中没有可导出的视图'
-        : '当前数据库中没有可导出的表')
-    }
-    void window.logger.write(
-      'info',
-      'TableTransfer',
-      `导出向导对象名加载完成: 数据库=${database}, 类型=${objectType}, 对象数=${names.length}, 耗时=${Date.now() - namesStartedAt}ms`,
-    )
     // 开启新的预取会话：会话号变化后，上一次未跑完的批次会自行退出
     const prefetchToken = tableExportPrefetchRef.current + 1
     tableExportPrefetchRef.current = prefetchToken
@@ -2918,7 +2952,7 @@ function App() {
       context.connId,
       context.database,
       'table',
-      tableNames,
+      { mode: 'only', names: tableNames },
     ).catch(error => {
       const detail = error instanceof Error ? error.message : String(error)
       void window.logger.write(
@@ -2927,6 +2961,60 @@ function App() {
         `打开批量导出失败: 数据库=${context.database}, 表数=${tableNames.length}, 原因=${detail}`,
       )
       message.error(`打开导出向导失败：${detail}`)
+    })
+  }
+
+  /** 表清单顶部「导出向导」：进入全量表供用户勾选（有勾选时由批量导出入口处理） */
+  const openTableExportWizardForAllTables = () => {
+    if (!selectedDatabase) {
+      message.warning('请先选择数据库')
+      return
+    }
+    const context = selectedDatabase
+    void window.logger.write(
+      'info',
+      'TableTransfer',
+      `打开全量表导出向导: 连接=${context.connId}, 数据库=${context.database}`,
+    )
+    void openTableExportDialog(
+      context.connId,
+      context.database,
+      'table',
+      { mode: 'all' },
+    ).catch(error => {
+      const detail = error instanceof Error ? error.message : String(error)
+      void window.logger.write(
+        'error',
+        'TableTransfer',
+        `打开全量表导出向导失败: 数据库=${context.database}, 原因=${detail}`,
+      )
+      message.error(`打开导出向导失败：${detail}`)
+    })
+  }
+
+  /** 表清单顶部「导入向导」：无需先选表，进入全量目标表选择 */
+  const openTableImportWizard = () => {
+    if (!selectedDatabase) {
+      message.warning('请先选择数据库')
+      return
+    }
+    const connection = connections.get(selectedDatabase.connId)
+    if (!connection) {
+      message.error('当前连接信息不存在，请重新选择数据库')
+      return
+    }
+    const context = selectedDatabase
+    void openObjectTransferTarget(
+      { connection, database: context.database, category: 'tables' },
+      'import',
+    ).catch(error => {
+      const detail = error instanceof Error ? error.message : String(error)
+      void window.logger.write(
+        'error',
+        'TableTransfer',
+        `打开导入向导失败: 数据库=${context.database}, 原因=${detail}`,
+      )
+      message.error(`打开导入向导失败：${detail}`)
     })
   }
 
@@ -2949,11 +3037,12 @@ function App() {
       `开始加载传输候选: 动作=${action}, 分类=${context.category}, 连接=${context.connection.id}, 数据库=${context.database}`,
     )
     if (action === 'export') {
+      // 树菜单「表/视图」分类节点的导出：默认全量并允许勾选
       await openTableExportDialog(
         context.connection.id,
         context.database,
         context.category === 'views' ? 'view' : 'table',
-        selectedInContext ? [selectedInContext] : undefined,
+        { mode: 'all', selectAll: true },
       )
       return
     }
@@ -3046,11 +3135,12 @@ function App() {
       return
     }
     if (action.id === 'export' && tableName) {
+      // 树节点/表清单右键具体表：只导出该表，不再回到全量表勾选
       void openTableExportDialog(
         targetDatabase.connId,
         targetDatabase.database,
         'table',
-        [tableName],
+        { mode: 'only', names: [tableName] },
       ).catch(error => {
         const detail = error instanceof Error ? error.message : String(error)
         void window.logger.write(
@@ -3181,7 +3271,12 @@ function App() {
         openQueryTab(ctx.connection.id, ctx.database, input.sql, { name: input.name })
       },
       onOpenExport: (connId, database, objectType, names) => (
-        openTableExportDialog(connId, database, objectType, names)
+        openTableExportDialog(
+          connId,
+          database,
+          objectType,
+          { mode: 'only', names },
+        )
       ),
       onRefresh: ctx => loadDatabaseObjects(ctx.connection.id, ctx.database),
       onClearSelection: () => setSelectedObject(null),
@@ -4313,6 +4408,8 @@ function App() {
                 onTableAction={handleTableAction}
                 onBatchTableAction={openTableBatchConfirm}
                 onBatchExportTables={exportSelectedTables}
+                onOpenImportWizard={openTableImportWizard}
+                onOpenExportWizard={openTableExportWizardForAllTables}
                 onObjectAction={handleObjectAction}
                 onLoadData={(documentId, page, pageSize, query) => {
                   const document = documents.find(
@@ -4354,7 +4451,13 @@ function App() {
                   updateData(documentId, { dirty })
                 }}
                 onExportData={(connId, database, tableName) => {
-                  void openTableExportDialog(connId, database, 'table', [tableName])
+                  // 数据工作区“导出”只针对当前表
+                  void openTableExportDialog(
+                    connId,
+                    database,
+                    'table',
+                    { mode: 'only', names: [tableName] },
+                  )
                     .catch(error => {
                       const detail = error instanceof Error
                         ? error.message

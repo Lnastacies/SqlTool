@@ -43,6 +43,10 @@ interface ObjectsWorkspacePaneProps {
   ) => void
   onBatchTableAction: (action: TableBatchAction, tableNames: string[]) => void
   onBatchExportTables: (tableNames: string[]) => void
+  /** 表清单顶部导入向导：进入全量目标表选择 */
+  onOpenImportWizard: () => void
+  /** 表清单顶部导出向导：无勾选时进入全量表勾选 */
+  onOpenExportWizard: () => void
   onObjectAction: (
     action: DatabaseObjectAction,
     selection?: DatabaseObjectSelection,
@@ -83,6 +87,8 @@ export default function ObjectsWorkspacePane({
   onTableAction,
   onBatchTableAction,
   onBatchExportTables,
+  onOpenImportWizard,
+  onOpenExportWizard,
   onObjectAction,
   onLoadTableMetadata,
   tableStructureRevision,
@@ -103,6 +109,8 @@ export default function ObjectsWorkspacePane({
           onTableAction={onTableAction}
           onBatchAction={onBatchTableAction}
           onBatchExport={onBatchExportTables}
+          onOpenImportWizard={onOpenImportWizard}
+          onOpenExportWizard={onOpenExportWizard}
           onRefresh={onRefreshTableSummaries}
         />
       )
