@@ -63,8 +63,8 @@ export const MENU_GROUPS: MenuGroup[] = [
   },
   {
     key: 'help',
-    label: '关于',
-    items: ['help.about', 'help.changelog'],
+    label: '帮助',
+    items: ['help.guide', 'divider', 'help.changelog', 'help.about'],
   },
 ]
 

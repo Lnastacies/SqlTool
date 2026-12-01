@@ -355,3 +355,299 @@
   font-size: 12px;
   color: #6c7086;
 }
+
+/* ---------- 数据库帮助文档对话框样式 ---------- */
+.help-guide-dialog {
+  .ant-modal-content {
+    background: linear-gradient(135deg, #1e1e2e 0%, #181825 100%);
+    border-radius: 8px;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .ant-modal-body {
+    padding: 0;
+    overflow: hidden;
+  }
+}
+
+.help-guide-content {
+  position: relative;
+  padding: 22px 20px;
+}
+
+.help-guide-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: rgba(108, 112, 134, 0.2);
+  border-radius: 6px;
+  color: #a6adc8;
+  font-size: 14px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+  transition: all 0.2s;
+
+  &:hover {
+    background: rgba(243, 139, 168, 0.3);
+    color: #f38ba8;
+  }
+}
+
+.help-guide-header {
+  text-align: center;
+  margin-bottom: 14px;
+}
+
+.help-guide-title {
+  font-size: 20px;
+  font-weight: 600;
+  color: #cdd6f4;
+  margin-bottom: 6px;
+}
+
+.help-guide-subtitle {
+  font-size: 12px;
+  color: #6c7086;
+}
+
+.help-guide-search {
+  max-width: 460px;
+  margin: 12px auto 0;
+
+  .ant-input-affix-wrapper {
+    padding: 4px 12px;
+    border-color: rgba(137, 180, 250, 0.25);
+    border-radius: 16px;
+    background: rgba(17, 17, 27, 0.6);
+    box-shadow: none;
+
+    &:hover,
+    &-focused {
+      border-color: #89b4fa;
+      box-shadow: none;
+    }
+  }
+
+  .ant-input {
+    background: transparent;
+    color: #cdd6f4;
+    font-size: 12px;
+
+    &::placeholder {
+      color: #6c7086;
+    }
+  }
+
+  .ant-input-prefix {
+    margin-right: 6px;
+    color: #6c7086;
+  }
+
+  .ant-input-clear-icon {
+    color: #6c7086;
+  }
+}
+
+.help-guide-types {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 0;
+  margin-bottom: 14px;
+  border-top: 1px solid rgba(108, 112, 134, 0.2);
+  border-bottom: 1px solid rgba(108, 112, 134, 0.2);
+}
+
+.help-guide-type {
+  padding: 5px 14px;
+  border: 1px solid rgba(137, 180, 250, 0.25);
+  border-radius: 14px;
+  background: transparent;
+  color: #a6adc8;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.2s;
+
+  &:hover {
+    border-color: #89b4fa;
+    color: #cdd6f4;
+  }
+
+  &--active {
+    background: rgba(137, 180, 250, 0.18);
+    border-color: #89b4fa;
+    color: #89b4fa;
+    font-weight: 600;
+  }
+}
+
+.help-guide-body {
+  display: flex;
+  gap: 16px;
+  height: min(62vh, 520px);
+}
+
+.help-guide-nav {
+  width: 152px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 12px;
+  border-right: 1px solid rgba(108, 112, 134, 0.2);
+  overflow-y: auto;
+}
+
+.help-guide-nav-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #a6adc8;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.2s;
+
+  &:hover {
+    background: rgba(137, 180, 250, 0.1);
+    color: #cdd6f4;
+  }
+
+  &--active {
+    background: rgba(137, 180, 250, 0.18);
+    color: #89b4fa;
+    font-weight: 600;
+  }
+}
+
+.help-guide-nav-count {
+  font-size: 11px;
+  color: #6c7086;
+  background: rgba(108, 112, 134, 0.18);
+  border-radius: 8px;
+  padding: 0 6px;
+  flex-shrink: 0;
+}
+
+.help-guide-panel {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding-right: 6px;
+}
+
+.help-guide-intro {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(137, 180, 250, 0.18);
+  border-radius: 6px;
+  background: rgba(137, 180, 250, 0.08);
+  color: #a6adc8;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.help-guide-statements {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.help-guide-statement {
+  padding: 10px 12px;
+  border: 1px solid rgba(108, 112, 134, 0.22);
+  border-radius: 6px;
+  background: rgba(30, 30, 46, 0.45);
+}
+
+.help-guide-statement-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.help-guide-statement-title {
+  color: #cdd6f4;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* 搜索结果中的主题来源标签 */
+.help-guide-statement-topic {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(137, 180, 250, 0.16);
+  color: #89b4fa;
+  font-size: 10px;
+  font-weight: 400;
+  vertical-align: 1px;
+}
+
+/* 搜索无结果提示 */
+.help-guide-empty {
+  padding: 24px 12px;
+  border: 1px dashed rgba(108, 112, 134, 0.35);
+  border-radius: 6px;
+  color: #6c7086;
+  font-size: 12px;
+  line-height: 1.8;
+  text-align: center;
+}
+
+.help-guide-copy {
+  flex-shrink: 0;
+  padding: 2px 10px;
+  border: 1px solid rgba(137, 180, 250, 0.35);
+  border-radius: 4px;
+  background: transparent;
+  color: #89b4fa;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.2s;
+
+  &:hover {
+    background: rgba(137, 180, 250, 0.18);
+  }
+}
+
+.help-guide-statement-desc {
+  color: #a6adc8;
+  font-size: 12px;
+  line-height: 1.7;
+  // 保留排查步骤中的换行，便于按步骤阅读
+  white-space: pre-line;
+}
+
+.help-guide-code {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(108, 112, 134, 0.2);
+  border-radius: 4px;
+  background: #11111b;
+  overflow-x: auto;
+
+  code {
+    color: #a6e3a1;
+    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    font-size: 12px;
+    line-height: 1.6;
+    white-space: pre;
+  }
+}

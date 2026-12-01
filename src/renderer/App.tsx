@@ -7,6 +7,7 @@ import Toolbar from './components/Toolbar'
 import StatusBar from './components/StatusBar'
 import AboutDialog from './components/AboutDialog'
 import ChangelogDialog from './components/ChangelogDialog'
+import DatabaseHelpDialog from './features/help/DatabaseHelpDialog'
 import ConnectionDialog from './components/ConnectionDialog'
 import FavoriteDialog, {
   type FavoriteItem,
@@ -683,6 +684,8 @@ function App() {
   const [showDetails, setShowDetails] = useState(false)
   const [showAbout, setShowAbout] = useState(false)
   const [showChangelog, setShowChangelog] = useState(false)
+  // 数据库操作指南文档是否打开；数据库类型在文档内切换
+  const [showHelpGuide, setShowHelpGuide] = useState(false)
   const [showFavorite, setShowFavorite] = useState(false)
   const [userManagementContext, setUserManagementContext] = useState<{
     connection: ConnectionData
@@ -4055,6 +4058,11 @@ function App() {
       exit: requestApplicationClose,
       showAbout: () => setShowAbout(true),
       showChangelog: () => setShowChangelog(true),
+      showDatabaseGuide: () => {
+        // 记录帮助文档打开入口，便于排查菜单问题
+        setShowHelpGuide(true)
+        void window.logger.write('info', 'HelpGuide', '从帮助菜单打开操作指南')
+      },
       favoriteAdd: () => {
         void addCurrentFavorite()
       },
@@ -4659,6 +4667,9 @@ function App() {
         open={showChangelog}
         onClose={() => setShowChangelog(false)}
       />
+      {showHelpGuide && (
+        <DatabaseHelpDialog onClose={() => setShowHelpGuide(false)} />
+      )}
       <FavoriteDialog
         open={showFavorite}
         onClose={() => setShowFavorite(false)}

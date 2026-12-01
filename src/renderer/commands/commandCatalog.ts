@@ -42,6 +42,7 @@ const labels: Record<AppCommandId, string> = {
   'window.closeAll': '关闭所有窗口',
   'help.about': '关于 SQLTool',
   'help.changelog': '版本更新',
+  'help.guide': '操作指南',
 }
 
 const shortcuts: Partial<Record<AppCommandId, string>> = {
@@ -250,6 +251,7 @@ export function createCommandDefinitions(
     },
     'help.about': { execute: actions.showAbout },
     'help.changelog': { execute: actions.showChangelog },
+    'help.guide': { execute: actions.showDatabaseGuide },
   }
 
   return definitions.map(definition => ({

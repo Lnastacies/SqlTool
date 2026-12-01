@@ -76,6 +76,7 @@ const iconMap: Record<AppCommandId, React.ReactNode> = {
   'window.closeAll': <BarsOutlined />,
   'help.about': <FileTextOutlined />,
   'help.changelog': <HistoryOutlined />,
+  'help.guide': <FileTextOutlined />,
 }
 
 const toneMap: Partial<Record<AppCommandId, string>> = {

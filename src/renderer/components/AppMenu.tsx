@@ -41,6 +41,29 @@ function AppMenu({
       : [{ key: 'recent-files-empty', label: '暂无最近文件', disabled: true }],
   })
 
+  // 构建命令菜单项：统一带禁用态、勾选态与快捷键展示
+  const buildCommandItem = (
+    id: AppCommandId,
+  ): NonNullable<MenuProps['items']>[number] => {
+    const command = commands.get(id)
+    return {
+      key: command.id,
+      disabled: !command.enabled,
+      icon: command.checked
+        ? <span className="app-menu__check">✓</span>
+        : null,
+      label: (
+        <span
+          className="app-menu__command"
+          title={command.disabledReason}
+        >
+          <span>{command.label}</span>
+          {command.shortcut && <kbd>{command.shortcut}</kbd>}
+        </span>
+      ),
+    }
+  }
+
   const buildItems = (
     items: Array<AppCommandId | 'divider'>,
     includeRecentFiles: boolean,
@@ -50,24 +73,7 @@ function AppMenu({
         if (item === 'divider') {
           return { type: 'divider', key: `divider-${index}` }
         }
-
-        const command = commands.get(item)
-        return {
-          key: command.id,
-          disabled: !command.enabled,
-          icon: command.checked
-            ? <span className="app-menu__check">✓</span>
-            : null,
-          label: (
-            <span
-              className="app-menu__command"
-              title={command.disabledReason}
-            >
-              <span>{command.label}</span>
-              {command.shortcut && <kbd>{command.shortcut}</kbd>}
-            </span>
-          ),
-        }
+        return buildCommandItem(item)
       },
     )
     if (includeRecentFiles) {

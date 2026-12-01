@@ -40,6 +40,8 @@ export type AppCommandId =
   | 'window.closeAll'
   | 'help.about'
   | 'help.changelog'
+  /** 数据库常见操作与问题排查帮助文档入口 */
+  | 'help.guide'
 
 export interface CommandDefinition {
   id: AppCommandId
@@ -85,6 +87,8 @@ export interface CommandActions {
   exit: () => void
   showAbout: () => void
   showChangelog: () => void
+  /** 打开数据库常见操作与问题排查帮助文档，数据库类型在文档内切换 */
+  showDatabaseGuide: () => void
   notifyUnavailable: (label: string) => void
 }
 
