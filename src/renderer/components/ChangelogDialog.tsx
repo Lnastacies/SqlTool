@@ -16,6 +16,23 @@ interface ChangelogDialogProps {
 // 版本更新记录数据（最新版本排在最前）
 const CHANGELOG_VERSIONS: ChangelogItem[] = [
   {
+    version: 'v2.0.1',
+    date: '2026-12-14',
+    changes: [
+      '新增：每次发版同时生成 32 位与 64 位安装包，文件名带架构标识，便于按系统选择',
+      '优化：发版流程自动执行双架构打包，并分别校验两个安装包与更新清单版本',
+    ],
+  },
+  {
+    version: 'v2.0.0',
+    date: '2026-12-12',
+    changes: [
+      '新增：数据库连接保活巡检，连接被服务端或网络回收后自动复位并提示重新连接',
+      '修复：深色主题下弹窗、下拉菜单等 Portal 组件未继承主题，界面颜色与边框恢复一致',
+      '优化：查询结果为空时横向滚动条固定在结果区底部，避免悬空',
+    ],
+  },
+  {
     version: 'v1.1.18',
     date: '2026-12-01',
     changes: [
@@ -217,7 +234,7 @@ const CHANGELOG_VERSIONS: ChangelogItem[] = [
 ]
 
 // 兜底版本号（IPC 获取失败时使用），需与 package.json 版本保持一致
-const FALLBACK_VERSION = 'v1.1.18'
+const FALLBACK_VERSION = 'v2.0.1'
 
 function ChangelogDialog({ open, currentVersion, onClose }: ChangelogDialogProps) {
   // 运行时版本号：优先使用外部传入，否则从主进程拉取 package.json 版本
