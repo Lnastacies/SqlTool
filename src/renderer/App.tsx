@@ -925,6 +925,8 @@ function App() {
     }
     
     if (result.success) {
+      // 重连成功后清除失效标记，后续若再次断开仍能正常复位与提示
+      invalidatedConnectionIdsRef.current.delete(connData.id)
       setActiveConnections(prev => new Set([...prev, connData.id]))
       setTreeData(previous => updateConnectionTreeNode(
         previous,
