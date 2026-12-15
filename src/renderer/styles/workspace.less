@@ -1066,6 +1066,21 @@
   overflow: auto;
 }
 
+/*
+ * 空结果集布局：
+ * antd 无数据时只渲染表头 + 占位行，横向滚动条会紧贴占位行下方而悬在半空。
+ * 这里把表格各级滚动容器撑满结果区高度，使横向滚动条始终贴在结果栏底部。
+ */
+.query-result-table__grid--empty .ant-table-wrapper,
+.query-result-table__grid--empty .ant-spin-nested-loading,
+.query-result-table__grid--empty .ant-spin-container,
+.query-result-table__grid--empty .ant-table,
+.query-result-table__grid--empty .ant-table-container,
+.query-result-table__grid--empty .ant-table-content {
+  height: 100%;
+  min-height: 0;
+}
+
 .query-result-table__pagination {
   display: flex;
   height: 27px;

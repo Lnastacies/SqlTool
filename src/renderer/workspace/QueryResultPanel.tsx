@@ -126,10 +126,23 @@ function ResultTable({ resultSet }: { resultSet: QueryResultSet }) {
     (page - 1) * pageSize,
     page * pageSize,
   )
+  // 无数据时 antd 只渲染表头与占位行，横向滚动条会悬在占位行下方；
+  // 该标记用于切换“撑满结果区高度”的空状态布局，让滚动条贴底。
+  const isEmpty = pageRows.length === 0
 
   useEffect(() => {
     setPage(1)
   }, [resultSet.id])
+
+  // 空结果集关键日志：便于后续排查无数据时的滚动条/布局问题
+  useEffect(() => {
+    if (!isEmpty) return
+    void window.logger.write(
+      'info',
+      'QueryResultPanel',
+      `查询结果为空，启用无数据布局: 结果集=${resultSet.index + 1}, 列数=${resultSet.columns.length}, 总行数=${resultSet.rowCount}`,
+    )
+  }, [resultSet.id, isEmpty, resultSet.columns.length, resultSet.index, resultSet.rowCount])
 
   useEffect(() => {
     const lastPage = Math.max(1, Math.ceil(dataSource.length / pageSize))
@@ -149,7 +162,13 @@ function ResultTable({ resultSet }: { resultSet: QueryResultSet }) {
 
   return (
     <div ref={tableViewportRef} className="query-result-table">
-      <div className="query-result-table__grid">
+      <div
+        className={
+          isEmpty
+            ? 'query-result-table__grid query-result-table__grid--empty'
+            : 'query-result-table__grid'
+        }
+      >
         <Table<QueryTableRow>
           columns={columns}
           dataSource={pageRows}
