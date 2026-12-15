@@ -33,7 +33,7 @@
     "test:database-backup-ui": "node scripts/testDatabaseBackupUi.cjs",
     "test:table-features": "npm run build:main && node scripts/testTableFeatures.cjs && node scripts/testTableTransferFormats.cjs && node scripts/testTableTransferModel.cjs && node scripts/testTableDataTypes.cjs && node scripts/testTableDesignerSubmitLog.cjs",
     "test:database-tools": "npm run build:main && node scripts/testDatabaseTools.cjs && node scripts/testDatabaseToolExecution.cjs && node scripts/testStructureSyncExecution.cjs && node scripts/testStructureSyncSafety.cjs",
-    "package": "npm run build && electron-builder --publish never",
+    "package": "node scripts/release/package-dual-arch.cjs",
     "package:dev": "npm run build && electron-builder --dir --publish never",
     "release": "node scripts/release/release.cjs",
     "prestart": "node scripts/ensureElectronRuntime.cjs",
@@ -79,12 +79,10 @@
     "win": {
       "target": [
         {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
+          "target": "nsis"
         }
       ],
+      "artifactName": "${productName} Setup ${version}-${arch}.${ext}",
       "icon": "resources/icon.ico"
     },
     "nsis": {
