@@ -2,7 +2,8 @@
 node_modules/
 dist/
 out/
-release/
+# 仅忽略根目录的发版产物，scripts/release 下的发版脚本需要纳入版本管理
+/release/
 build/
 
 # 本地运行数据
