@@ -169,6 +169,30 @@ contextBridge.exposeInMainWorld('database', {
       listener,
     )
   },
+  /** 订阅主进程推送的连接状态变化（保活巡检或操作时发现连接失效） */
+  onConnectionStateChanged: (
+    callback: (change: {
+      connId: string
+      state: 'disconnected'
+      reason: string
+      detectedAt: string
+    }) => void,
+  ) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      change: {
+        connId: string
+        state: 'disconnected'
+        reason: string
+        detectedAt: string
+      },
+    ) => callback(change)
+    ipcRenderer.on('database:connectionStateChanged', listener)
+    return () => ipcRenderer.removeListener(
+      'database:connectionStateChanged',
+      listener,
+    )
+  },
   getDatabaseModel: (connId: string, database: string) =>
     ipcRenderer.invoke('database:getDatabaseModel', connId, database),
   printDatabase: (connId: string, database: string) =>

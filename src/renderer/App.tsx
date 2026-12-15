@@ -280,6 +280,14 @@ declare global {
       onBackupProgress: (
         callback: (progress: DatabaseBackupProgress) => void,
       ) => () => void
+      onConnectionStateChanged: (
+        callback: (change: {
+          connId: string
+          state: 'disconnected'
+          reason: string
+          detectedAt: string
+        }) => void,
+      ) => () => void
       getDatabaseModel: (
         connId: string,
         database: string,
@@ -627,6 +635,8 @@ function App() {
   const [activeConnections, setActiveConnections] = useState<Set<string>>(new Set())
   /** 进行中的连接请求（按连接 ID 去重），防止并发重复建连 */
   const connectInFlightRef = useRef(new Map<string, Promise<{ success: boolean; message: string }>>())
+  /** 已处理过失效复位的连接，避免“主进程推送 + 操作报错”重复提示 */
+  const invalidatedConnectionIdsRef = useRef<Set<string>>(new Set())
   const [treeData, setTreeData] = useState<ConnectionTreeItem[]>([])
   const [showConnectionDialog, setShowConnectionDialog] = useState(false)
   const [editingConnection, setEditingConnection] = useState<ConnectionData>()
@@ -775,7 +785,13 @@ function App() {
    * 把连接回退为“未连接”、清空对象缓存与选中上下文，并提示用户重新连接。
    * 按既定策略不做自动重连，由用户点击连接手动重建。
    */
-  const resetInvalidConnection = (connection: ConnectionData) => {
+  const resetInvalidConnection = (
+    connection: ConnectionData,
+    reason?: string,
+  ) => {
+    // 主进程主动推送与操作报错可能同时到达，这里去重，避免重复弹提示
+    if (invalidatedConnectionIdsRef.current.has(connection.id)) return
+    invalidatedConnectionIdsRef.current.add(connection.id)
     setActiveConnections(previous => {
       if (!previous.has(connection.id)) return previous
       const next = new Set(previous)
@@ -793,7 +809,7 @@ function App() {
     void window.logger.write(
       'warn',
       'ConnectionWorkspace',
-      `数据库连接已失效，已重置连接状态: 连接=${connection.id}, 名称=${connection.name}, 类型=${connection.type}`,
+      `数据库连接已失效，已重置连接状态: 连接=${connection.id}, 名称=${connection.name}, 类型=${connection.type}${reason ? `, 原因=${reason}` : ''}`,
     )
     message.warning('数据库连接已失效，请重新连接')
   }
@@ -801,6 +817,23 @@ function App() {
   useEffect(() => {
     loadConnections()
   }, [])
+
+  // 主进程保活巡检发现连接失效时主动推送，立即复位左侧树，无需等用户下次操作
+  useEffect(() => {
+    return window.database.onConnectionStateChanged(change => {
+      if (!change || change.state !== 'disconnected') return
+      // 用户已主动断开时不再重复复位和提示
+      if (!activeConnections.has(change.connId)) return
+      const connection = connections.get(change.connId)
+      if (!connection) return
+      void window.logger.write(
+        'warn',
+        'ConnectionWorkspace',
+        `收到连接失效通知: 连接=${change.connId}, 原因=${change.reason}, 检测时间=${change.detectedAt}`,
+      )
+      resetInvalidConnection(connection, change.reason)
+    })
+  }, [connections, activeConnections])
 
   const loadConnections = async () => {
     try {

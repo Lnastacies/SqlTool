@@ -199,6 +199,12 @@ export abstract class DatabaseAdapter {
     sql: string,
     parameters?: unknown[],
   ): Promise<ExecuteResult>
+  /**
+   * 轻量保活探活。
+   * 返回 true 表示已真正发送探活请求，false 表示当前连接正忙、本次跳过。
+   * 抛错表示连接已明确失效，由连接保活巡检统一清理。
+   */
+  abstract ping(connection: any): Promise<boolean>
   abstract close(connection: any): void | Promise<void>
 }
 
@@ -253,12 +259,17 @@ export class MySQLAdapter extends DatabaseAdapter {
       charset: connData.charset || 'utf8mb4',
       multipleStatements: connData.multipleStatements || false,
       rowsAsArray: connData.rowsAsArray || false,
+      // 开启 TCP keep-alive，避免长时间空闲的 socket 被中间网络设备静默回收
+      enableKeepAlive: true,
+      keepAliveInitialDelay: 30_000,
     }
     
     try {
       const connection = await mysql.createConnection(params)
       const duration = Date.now() - startTime
       logger.info('MySQLAdapter', `MySQL连接成功: ${connData.host}:${connData.port}, 耗时: ${duration}ms`)
+      // 记录服务端会话超时配置，便于下次空闲断开时直接从日志判断是否 wait_timeout 回收
+      await this.logSessionTimeout(connection, connData)
       return connection
     } catch (error: any) {
       const duration = Date.now() - startTime
@@ -280,6 +291,64 @@ export class MySQLAdapter extends DatabaseAdapter {
       // 避免 finally 抛错覆盖上面的 return false
       if (conn) await this.close(conn).catch(() => undefined)
     }
+  }
+
+  /**
+   * 读取并记录会话级空闲超时配置。
+   * 只用于诊断日志：读取失败不影响正常连接。
+   */
+  private async logSessionTimeout(
+    connection: mysql.Connection,
+    connData: ConnectionData,
+  ): Promise<void> {
+    try {
+      const [rows] = await connection.query(
+        "SHOW SESSION VARIABLES WHERE Variable_name IN ('wait_timeout', 'interactive_timeout')",
+      )
+      const values = new Map<string, string>()
+      for (const row of rows as Array<Record<string, unknown> | unknown[]>) {
+        // 查询页签连接开启了 rowsAsArray，这里同时兼容对象行与数组行
+        const name = String(
+          Array.isArray(row)
+            ? row[0] ?? ''
+            : row.Variable_name ?? '',
+        ).toLowerCase()
+        const value = Array.isArray(row)
+          ? row[1] ?? ''
+          : row.Value ?? ''
+        if (name) values.set(name, String(value))
+      }
+      logger.info(
+        'MySQLAdapter',
+        `MySQL会话超时配置: ${connData.host}:${connData.port}, wait_timeout=${values.get('wait_timeout') || '未知'}s, interactive_timeout=${values.get('interactive_timeout') || '未知'}s`,
+      )
+    } catch (error) {
+      logger.warn(
+        'MySQLAdapter',
+        `读取 MySQL 会话超时配置失败(已忽略): ${(error as Error).message}`,
+      )
+    }
+  }
+
+  /**
+   * MySQL 保活：优先使用驱动 ping() 发送 COM_PING，
+   * 它会进入命令队列，不会与正在执行的查询并发抢占协议。
+   */
+  async ping(connection: mysql.Connection): Promise<boolean> {
+    const promiseConnection = connection as any
+    if (typeof promiseConnection.ping === 'function') {
+      await promiseConnection.ping()
+      return true
+    }
+    const raw = promiseConnection.connection ?? promiseConnection
+    if (raw && typeof raw.ping === 'function') {
+      await new Promise<void>((resolve, reject) => {
+        raw.ping((error?: Error) => (error ? reject(error) : resolve()))
+      })
+      return true
+    }
+    await connection.query('SELECT 1')
+    return true
   }
 
   async getDatabases(connection: mysql.Connection): Promise<string[]> {
@@ -676,6 +745,12 @@ export class PostgreSQLAdapter extends DatabaseAdapter {
     }
   }
 
+  /** PostgreSQL 保活：执行 SELECT 1，重置会话空闲计时 */
+  async ping(connection: pg.Client): Promise<boolean> {
+    await connection.query('SELECT 1')
+    return true
+  }
+
   async getDatabases(connection: pg.Client): Promise<string[]> {
     const result = await connection.query("SELECT datname FROM pg_database WHERE datistemplate = false")
     return result.rows.map(row => row.datname)
@@ -1016,6 +1091,22 @@ export class SQLServerAdapter extends DatabaseAdapter {
     } finally {
       if (conn) conn.close()
     }
+  }
+
+  /**
+   * SQL Server 保活：tedious 同一时刻只允许一个请求，
+   * 仅当连接处于 LoggedIn 空闲状态时才发送 SELECT 1。
+   */
+  async ping(connection: Connection): Promise<boolean> {
+    const stateName = (connection as any)?.state?.name
+    if (stateName && stateName !== 'LoggedIn') return false
+    await new Promise<void>((resolve, reject) => {
+      const request = new Request('SELECT 1', (error: any) => (
+        error ? reject(error) : resolve()
+      ))
+      connection.execSql(request)
+    })
+    return true
   }
 
   async getDatabases(connection: Connection): Promise<string[]> {
@@ -1527,6 +1618,11 @@ export class SQLiteAdapter extends DatabaseAdapter {
     } finally {
       if (db) db.close()
     }
+  }
+
+  /** SQLite 为本地文件/内存数据库，没有网络空闲回收问题，无需探活 */
+  async ping(_connection: any): Promise<boolean> {
+    return false
   }
 
   async getDatabases(connection: any): Promise<string[]> {

@@ -18,6 +18,8 @@ export interface QuerySession {
   ownsConnection: boolean
   executor: QueryExecutor
   transactionState: QueryTransactionState
+  /** 会话建连时间戳，用于保活日志中计算连接存活时长 */
+  createdAt: number
   activeRequest?: ActiveQueryRequest
 }
 

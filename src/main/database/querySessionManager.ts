@@ -1,10 +1,14 @@
 import { logger } from '../logger'
 import type { ActiveConnection } from './databaseConnectionRegistry'
+import type { ConnectionHealthTarget } from './connectionHealthMonitor'
 import { QuerySessionCancellation } from './query/querySessionCancellation'
 import { QuerySessionExecution } from './query/querySessionExecution'
 import { QuerySessionStore } from './query/querySessionStore'
 import { QuerySessionTransactions } from './query/querySessionTransactions'
-import type { QueryTransactionAction } from './query/querySessionTypes'
+import type {
+  QuerySession,
+  QueryTransactionAction,
+} from './query/querySessionTypes'
 import type {
   QueryCancelResult,
   QueryExecutionRequest,
@@ -155,6 +159,32 @@ export class QuerySessionManager {
     this.closingAll = true
     this.closeAllPromise = this.performCloseAll()
     return this.closeAllPromise
+  }
+
+  /**
+   * 供连接保活巡检使用：只探测拥有独立连接且当前空闲的查询会话。
+   * 正在执行查询的会话跳过，避免探活请求打断用户任务；
+   * 探活失败时关闭失效会话，下次执行查询会自动重建连接。
+   */
+  getHealthTargets(): ConnectionHealthTarget[] {
+    return this.store.allIds()
+      .map(sessionId => this.store.get(sessionId))
+      .filter((session): session is QuerySession => Boolean(
+        session && session.ownsConnection && !session.activeRequest,
+      ))
+      .map(session => ({
+        key: `query-session:${session.id}`,
+        label: `查询会话=${session.id}, 连接=${session.connId}, 类型=${session.connData.type}`,
+        startedAt: session.createdAt,
+        ping: () => session.adapter.ping(session.connection),
+        handleFailure: async (error: unknown) => {
+          logger.warn(
+            'QuerySession',
+            `查询会话保活失败，关闭失效会话: 会话=${session.id}, 连接=${session.connId}, 原因=${error instanceof Error ? error.message : String(error)}`,
+          )
+          await this.closeSession(session.id)
+        },
+      }))
   }
 
   private async runTransactionAction(

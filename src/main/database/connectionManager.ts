@@ -72,6 +72,10 @@ import {
   ActiveConnection,
   DatabaseConnectionRegistry,
 } from './databaseConnectionRegistry'
+import {
+  ConnectionHealthMonitor,
+  type ConnectionHealthTarget,
+} from './connectionHealthMonitor'
 import { validateTableMutationBatch } from './tableMutationValidation'
 import {
   buildTableDataQuery,
@@ -120,8 +124,20 @@ import {
 } from './tableTransferTypes'
 import { buildTableImportBatch } from './tableTransferValidation'
 
+/** 连接状态变化事件，由主进程主动推送到渲染进程 */
+export interface ConnectionStateChange {
+  connId: string
+  state: 'disconnected'
+  reason: string
+  detectedAt: string
+}
+
 export class ConnectionManager {
   private connections: Map<string, ActiveConnection> = new Map()
+  /** 各连接建连时间，用于保活失败日志计算存活时长 */
+  private readonly connectionStartedAt = new Map<string, number>()
+  private readonly healthMonitor: ConnectionHealthMonitor
+  private readonly onConnectionStateChange?: (change: ConnectionStateChange) => void
   /** 进行中的建立连接流程，按连接 ID 去重复用，防止并发重复建连 */
   private connectingPromises: Map<string, Promise<{ success: boolean; message: string }>> = new Map()
   private databaseConnections = new DatabaseConnectionRegistry()
@@ -139,7 +155,9 @@ export class ConnectionManager {
   constructor(
     storageDirectory: string,
     backupDirectory = path.join(storageDirectory, 'Backups'),
+    onConnectionStateChange?: (change: ConnectionStateChange) => void,
   ) {
+    this.onConnectionStateChange = onConnectionStateChange
     if (!path.isAbsolute(storageDirectory)) {
       throw new Error('连接配置存储目录必须是绝对路径')
     }
@@ -157,6 +175,10 @@ export class ConnectionManager {
     this.querySessions = new QuerySessionManager(
       connId => this.connections.get(connId),
     )
+    this.healthMonitor = new ConnectionHealthMonitor({
+      listTargets: () => this.listHealthTargets(),
+    })
+    this.healthMonitor.start()
   }
 
   getConnectionCatalog(): ConnectionCatalog {
@@ -302,6 +324,7 @@ export class ConnectionManager {
         connection,
         connData
       })
+      this.connectionStartedAt.set(connData.id, Date.now())
 
       logger.info('ConnectionManager', `连接建立成功: ${connData.name}, ID: ${connData.id}, 耗时: ${duration}ms`)
       logger.info('ConnectionManager', `当前活跃连接数: ${this.connections.size}`)
@@ -367,10 +390,24 @@ export class ConnectionManager {
    * 释放连接：无论底层驱动连接是否还能响应，都必须释放本地资源并移除注册项，
    * 否则残留的僵尸连接会让后续所有操作持续报错（也无法再次关闭）。
    */
-  private async evictConnection(connId: string, reason: string): Promise<void> {
+  private async evictConnection(
+    connId: string,
+    reason: string,
+    notifyRenderer = false,
+  ): Promise<void> {
     const activeConn = this.connections.get(connId)
+    if (!activeConn) {
+      // 并发场景下可能已被用户主动断开，避免重复清理与误推送状态
+      logger.debug(
+        'ConnectionManager',
+        `连接已不存在，跳过释放: ID=${connId}, 原因=${reason}`,
+      )
+      this.connectionStartedAt.delete(connId)
+      return
+    }
     // 先摘除注册项，确保后续请求不会再复用这条失效连接
     this.connections.delete(connId)
+    this.connectionStartedAt.delete(connId)
     // 连接已释放，字段缓存不再可信，整体清空该连接的缓存
     this.clearTableFieldsCacheByConnection(connId)
     if (activeConn) {
@@ -395,6 +432,15 @@ export class ConnectionManager {
       'ConnectionManager',
       `已释放连接: ${activeConn?.connData.name || connId}, ID=${connId}, 类型=${activeConn?.connData.type || '未知'}, 原因=${reason}, 当前活跃连接数=${this.connections.size}`,
     )
+    if (notifyRenderer) {
+      // 主动通知渲染进程，让左侧树立即从“已连接”复位，而不是等用户下次操作才报错
+      this.onConnectionStateChange?.({
+        connId,
+        state: 'disconnected',
+        reason,
+        detectedAt: new Date().toISOString(),
+      })
+    }
   }
 
   async disconnect(connId: string, waitForConnecting = true): Promise<void> {
@@ -452,8 +498,41 @@ export class ConnectionManager {
     error: unknown,
   ): Promise<boolean> {
     if (!isConnectionLostError(error)) return false
-    await this.evictConnection(connId, `${action}时检测到连接已失效`)
+    await this.evictConnection(
+      connId,
+      `${action}时检测到连接已失效`,
+      true,
+    )
     return true
+  }
+
+  /** 汇总需要保活巡检的目标：基础连接 + 空闲的查询会话连接 */
+  private listHealthTargets(): ConnectionHealthTarget[] {
+    const targets: ConnectionHealthTarget[] = []
+    for (const [connId, activeConn] of this.connections.entries()) {
+      targets.push({
+        key: `connection:${connId}`,
+        label: `连接=${connId}, 名称=${activeConn.connData.name}, 类型=${activeConn.connData.type}`,
+        startedAt: this.connectionStartedAt.get(connId) || Date.now(),
+        ping: () => activeConn.adapter.ping(activeConn.connection),
+        handleFailure: async (error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error)
+          await this.evictConnection(
+            connId,
+            `保活探活失败: ${message}`,
+            true,
+          )
+        },
+      })
+    }
+    // 查询页签使用独立连接，同样需要保活，否则长时间不执行也会被服务端回收
+    targets.push(...this.querySessions.getHealthTargets())
+    return targets
+  }
+
+  /** 系统休眠恢复或窗口重新激活时立即巡检，避免连接状态滞后到下一个定时间隔 */
+  checkConnectionsNow(trigger: string): Promise<void> {
+    return this.healthMonitor.checkNow(trigger)
   }
 
   async getDatabaseSummaries(connId: string): Promise<DatabaseSummary[]> {
@@ -2372,6 +2451,7 @@ export class ConnectionManager {
   }
 
   async closeAll(): Promise<void> {
+    this.healthMonitor.stop()
     await this.querySessions.closeAll()
     for (const connId of Array.from(this.connections.keys())) {
       await this.disconnect(connId)

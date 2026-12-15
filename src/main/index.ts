@@ -3,6 +3,7 @@ import {
   BrowserWindow,
   Menu,
   ipcMain,
+  powerMonitor,
   type IpcMainInvokeEvent,
 } from 'electron'
 import path from 'path'
@@ -11,7 +12,7 @@ import { QueryHistoryManager } from './queryHistory'
 import { SnippetManager } from './snippetManager'
 import { FavoriteStore } from './favoriteStore'
 import { logger } from './logger'
-import { registerIPC } from './ipc'
+import { registerIPC, sendToRenderer } from './ipc'
 import { SqlFileService } from './services/sqlFileService'
 import { ResultExportService } from './services/resultExportService'
 import { DatabaseObjectFileService } from './services/databaseObjectFileService'
@@ -184,6 +185,14 @@ app.whenReady().then(async () => {
   connectionManager = new ConnectionManager(
     app.getPath('userData'),
     path.join(app.getPath('documents'), 'SQLTool', 'Backups'),
+    change => {
+      // 保活巡检发现连接失效时主动推送，左侧树无需等用户操作即可复位
+      logger.warn(
+        'ConnectionManager',
+        `主动通知渲染进程连接已断开: 连接=${change.connId}, 原因=${change.reason}, 检测时间=${change.detectedAt}`,
+      )
+      sendToRenderer('database:connectionStateChanged', change)
+    },
   )
   queryHistoryManager = new QueryHistoryManager()
   snippetManager = new SnippetManager()
@@ -891,6 +900,12 @@ app.whenReady().then(async () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow()
     }
+  })
+
+  // 系统休眠期间定时器暂停，恢复后立即巡检一次，避免连接已失效但树仍显示已连接
+  powerMonitor.on('resume', () => {
+    logger.info('Main', '系统从休眠恢复，立即检查数据库连接状态')
+    void connectionManager.checkConnectionsNow('系统休眠恢复')
   })
 })
 

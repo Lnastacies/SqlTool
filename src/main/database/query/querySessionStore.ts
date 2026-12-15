@@ -196,6 +196,7 @@ export class QuerySessionStore {
       ownsConnection,
       executor: createQueryExecutor(base.connData.type),
       transactionState: 'idle',
+      createdAt: Date.now(),
     }
     this.sessions.set(sessionId, session)
     return session
