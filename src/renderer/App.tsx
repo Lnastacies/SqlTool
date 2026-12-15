@@ -178,6 +178,10 @@ import {
   loadDatabaseObjectGroups,
 } from './features/database-objects/databaseObjectGroupStore'
 import {
+  inheritExactRowCounts,
+  startTableRowCountRefinement,
+} from './features/database-objects/tableRowCountRefinement'
+import {
   runDatabaseObjectCategoryAction,
   type DatabaseObjectCategoryActionContext,
 } from './features/database-objects/databaseObjectCategoryActions'
@@ -369,6 +373,11 @@ declare global {
         database: string,
         tableName: string,
       ) => Promise<IPCResponse<number>>
+      countTableRowsBatch: (
+        connId: string,
+        database: string,
+        tableNames: string[],
+      ) => Promise<IPCResponse<Record<string, number>>>
       updateTableRows: (
         connId: string,
         database: string,
@@ -1227,11 +1236,19 @@ function App() {
       if (!tableSummariesResult?.success) {
         throw responseError(tableSummariesResult || {}, '表明细加载失败')
       }
-      const summaries = (tableSummariesResult.data || []).filter(item => (
+      const rawSummaries = (tableSummariesResult.data || []).filter(item => (
         item
         && typeof item.name === 'string'
         && item.name.trim().length > 0
       )).map(item => ({ ...item, name: item.name.trim() }))
+      // 元数据行数是采样估算值：缓存秒开后的后台刷新沿用已精确的行数，
+      // 避免界面上的行数从“精确值”瞬间回退成“估算值”。
+      const summaries = clearFirst
+        ? rawSummaries
+        : inheritExactRowCounts(
+          rawSummaries,
+          getCachedTableSummaries(connId, database),
+        )
       const tables = [...new Set(summaries.map(item => item.name))]
       const views = readList(viewsResult, '视图列表')
       const functions = readList(functionsResult, '函数列表')
@@ -1292,6 +1309,21 @@ function App() {
         'ObjectWorkspace',
         `数据库对象加载完成: 连接=${connId}, 数据库=${database}, 表=${tables.length}, 视图=${views.length}, 函数=${functions.length}, 存储过程=${procedures.length}, 事件=${events.length}, 备份=${backups.length}, 对象分组=${groups.length}, 表样例=${tables.slice(0, 3).join(',') || '无'}`,
       )
+      // 表清单行数校正：元数据（information_schema/reltuples）行数是采样估算值，
+      // 空表、小表上常出现“实际 1 行、显示 0 行”，这里在后台按批真算 COUNT(*) 回填。
+      // SQL Server 的 sys.partitions 行数本身精确，无需再逐表统计。
+      if (connections.get(connId)?.type !== 'SQL Server') {
+        void startTableRowCountRefinement({
+          connId,
+          database,
+          summaries,
+          isStale: () => requestSequence !== databaseObjectLoadSequence.current,
+          onPatch: next => {
+            setTableSummaries(next)
+            setCachedTableSummaries(connId, database, next)
+          },
+        })
+      }
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
       if (requestSequence !== databaseObjectLoadSequence.current) {

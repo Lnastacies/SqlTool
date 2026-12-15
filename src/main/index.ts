@@ -600,6 +600,16 @@ app.whenReady().then(async () => {
     return connectionManager.countTableRows(connId, database, tableName)
   })
 
+  // 表清单行数校正：元数据行数是采样估算值，分批返回精确 COUNT(*)
+  registerIPC('database:countTableRowsBatch', async (
+    _event,
+    connId: string,
+    database: string,
+    tableNames: string[],
+  ) => {
+    return connectionManager.countTableRowsBatch(connId, database, tableNames)
+  })
+
   registerIPC('database:updateTableRows', async (
     _event,
     connId,

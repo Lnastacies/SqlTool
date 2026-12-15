@@ -1845,6 +1845,66 @@ export class ConnectionManager {
     return total
   }
 
+  /**
+   * 批量精确统计表行数（用于表清单“记录行数”的校正）。
+   *
+   * 表清单首屏行数来自 information_schema.TABLES.TABLE_ROWS /
+   * pg_class.reltuples 等采样估算值，空表、小表上经常出现
+   * “实际 1 行、显示 0 行”这类固定偏差，只有真实 COUNT(*) 才准确。
+   * 这里按批串行执行，单表失败只跳过该表，不影响其余表结果。
+   */
+  async countTableRowsBatch(
+    connId: string,
+    database: string,
+    tableNames: string[],
+  ): Promise<Record<string, number>> {
+    const requestNames = (Array.isArray(tableNames) ? tableNames : [])
+      .filter(name => typeof name === 'string' && name.trim().length > 0)
+    const counts: Record<string, number> = {}
+    if (requestNames.length === 0) return counts
+    const startedAt = Date.now()
+    const activeConn = await this.resolveActiveConnection(connId, database)
+    // PostgreSQL 依赖 search_path 定位 public，执行时不需要传库名
+    const executionDatabase = activeConn.connData.type === 'PostgreSQL'
+      ? ''
+      : database
+    let failedCount = 0
+    for (const tableName of requestNames) {
+      try {
+        const tableRef = this.buildTableReference(
+          activeConn.connData.type,
+          database,
+          tableName,
+        )
+        const result = await activeConn.adapter.executeSQL(
+          activeConn.connection,
+          executionDatabase,
+          `SELECT COUNT(*) AS __sqltool_total FROM ${tableRef}`,
+        )
+        if (!result.success) {
+          failedCount += 1
+          logger.warn(
+            'ConnectionManager',
+            `表行数精确统计失败(已跳过): 连接=${connId}, 数据库=${database}, 表=${tableName}, 原因=${result.message}`,
+          )
+          continue
+        }
+        counts[tableName] = Number(result.rows?.[0]?.__sqltool_total || 0)
+      } catch (error) {
+        failedCount += 1
+        logger.warn(
+          'ConnectionManager',
+          `表行数精确统计异常(已跳过): 连接=${connId}, 数据库=${database}, 表=${tableName}, 原因=${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
+    }
+    logger.info(
+      'ConnectionManager',
+      `表行数精确统计完成: 连接=${connId}, 数据库=${database}, 请求=${requestNames.length}, 成功=${Object.keys(counts).length}, 失败=${failedCount}, 耗时=${Date.now() - startedAt}ms`,
+    )
+    return counts
+  }
+
   private buildTableReference(
     type: ConnectionData['type'],
     database: string,

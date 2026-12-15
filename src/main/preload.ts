@@ -332,6 +332,16 @@ contextBridge.exposeInMainWorld('database', {
     database,
     tableName,
   ),
+  countTableRowsBatch: (
+    connId: string,
+    database: string,
+    tableNames: string[],
+  ) => ipcRenderer.invoke(
+    'database:countTableRowsBatch',
+    connId,
+    database,
+    tableNames,
+  ),
   updateTableRows: (
     connId: string,
     database: string,

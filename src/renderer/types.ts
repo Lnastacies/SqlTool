@@ -267,6 +267,8 @@ export interface TableMetadata {
 export interface TableSummary {
   name: string
   rowCount?: number
+  /** 渲染层标记：rowCount 是否已被 COUNT(*) 精确统计（不经过 IPC） */
+  rowCountExact?: boolean
   sizeBytes?: number
   createdAt?: string
   updatedAt?: string

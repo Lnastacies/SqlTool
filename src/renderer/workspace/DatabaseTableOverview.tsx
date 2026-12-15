@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ReloadOutlined from '@ant-design/icons/ReloadOutlined'
-import SearchOutlined from '@ant-design/icons/SearchOutlined'
 import TableOutlined from '@ant-design/icons/TableOutlined'
 import { Dropdown, Empty, Table, Tooltip } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
@@ -22,6 +21,16 @@ import {
 import { TableBatchActionBar } from '../features/tables/TableBatchActionBar'
 import { useTableSelection } from '../features/tables/useTableSelection'
 import type { TableBatchAction } from '../features/tables/tableBatchOperations'
+import DebouncedSearchInput from '../components/DebouncedSearchInput'
+import {
+  buildTableSearchIndex,
+  createTableSearchFilter,
+} from './tableOverviewSearch'
+
+/** 超过该耗时（毫秒）的搜索相关计算写入日志，便于后续排查输入卡顿 */
+const SEARCH_SLOW_LOG_THRESHOLD_MS = 8
+/** 表数量超过该值时，索引重建耗时也写入日志 */
+const SEARCH_LOG_ROW_THRESHOLD = 500
 
 interface DatabaseTableOverviewProps {
   database: string
@@ -95,12 +104,48 @@ export default function DatabaseTableOverview({
     )
   }, [selectedNames.length, database])
 
+  // 表名小写索引：只在列表数据变化时重建，避免每次输入都对全部表名重复做大小写转换
+  const indexBuildMsRef = useRef(0)
+  const searchIndex = useMemo(() => {
+    const startedAt = performance.now()
+    const built = buildTableSearchIndex(rows)
+    indexBuildMsRef.current = performance.now() - startedAt
+    return built
+  }, [rows])
+
+  // 索引重建只在列表规模较大时记录一次，避免逐键刷日志
+  const indexLoggedRef = useRef<typeof searchIndex | null>(null)
+  useEffect(() => {
+    if (indexLoggedRef.current === searchIndex) return
+    indexLoggedRef.current = searchIndex
+    if (searchIndex.rows.length < SEARCH_LOG_ROW_THRESHOLD) return
+    void window.logger.write(
+      'info',
+      'TableSearch',
+      `表清单搜索索引重建: 数据库=${database}, 表数=${searchIndex.rows.length}, 耗时=${indexBuildMsRef.current.toFixed(1)}ms`,
+    )
+  }, [database, searchIndex])
+
+  // 过滤器带关键字结果缓存：连续退格/重输时直接复用上次结果
+  const filterTableRows = useMemo(
+    () => createTableSearchFilter(searchIndex),
+    [searchIndex],
+  )
+
   const filteredRows = useMemo(() => {
-    const keyword = searchText.trim().toLocaleLowerCase()
-    return keyword
-      ? rows.filter(row => row.name.toLocaleLowerCase().includes(keyword))
-      : rows
-  }, [rows, searchText])
+    const startedAt = performance.now()
+    const matched = filterTableRows(searchText)
+    const elapsed = performance.now() - startedAt
+    // 只记录慢路径：匹配已不是瓶颈，出现异常耗时时再落日志便于排查
+    if (elapsed >= SEARCH_SLOW_LOG_THRESHOLD_MS) {
+      void window.logger.write(
+        'warn',
+        'TableSearch',
+        `表清单搜索匹配耗时偏高: 数据库=${database}, 关键字=${searchText}, 表数=${rows.length}, 命中=${matched.length}, 耗时=${elapsed.toFixed(1)}ms`,
+      )
+    }
+    return matched
+  }, [database, filterTableRows, rows.length, searchText])
 
   // 列定义与渲染函数与选择状态无关，缓存后避免每次勾选都重建整张表的列
   const columns = useMemo<ColumnsType<TableSummary>>(() => [
@@ -287,15 +332,13 @@ export default function DatabaseTableOverview({
             onClear={clearSelection}
           />
         )}
-        <label className="table-overview__search">
-          <SearchOutlined />
-          <input
-            value={searchText}
-            disabled={loading}
-            onChange={event => setSearchText(event.target.value)}
-            placeholder="搜索表"
-          />
-        </label>
+        <DebouncedSearchInput
+          className="table-overview__search"
+          placeholder="搜索表"
+          disabled={loading}
+          resetKey={database}
+          onDebouncedChange={setSearchText}
+        />
       </div>
       {error && <div className="table-overview__error">{error}</div>}
       <Dropdown
