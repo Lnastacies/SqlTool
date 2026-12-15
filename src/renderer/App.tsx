@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Layout, Modal, message } from 'antd'
+import { ConfigProvider, Layout, Modal, message, theme as antdTheme } from 'antd'
 import AppMenu from './components/AppMenu'
 import LeftPanel from './components/LeftPanel'
 import RightPanel from './components/RightPanel'
@@ -726,6 +726,23 @@ function App() {
   const monitorTablesSeqRef = useRef(0)
   const [status, setStatus] = useState({ connection: '未连接', database: '未选择', executionTime: '0.0000', recordCount: 0 })
   const [theme, setTheme] = useState<'light' | 'dark'>('light')
+
+  // 把主题同步到 body，Portal（Modal/Dropdown 等）才能继承同一套主题变量；
+  // 同时记录主题切换日志，便于排查深色主题下的颜色/边框问题。
+  useEffect(() => {
+    const algorithm = theme === 'dark'
+      ? antdTheme.darkAlgorithm
+      : antdTheme.defaultAlgorithm
+    document.body.classList.toggle('dark', theme === 'dark')
+    // Modal.confirm / message 等静态方法不读取 React 上下文，
+    // 通过 ConfigProvider.config 同步全局主题，避免深色下弹窗仍是浅色。
+    ConfigProvider.config({ theme: { algorithm } })
+    void window.logger?.write(
+      'info',
+      'Theme',
+      `应用界面主题: ${theme}, body.dark=${theme === 'dark'}`,
+    )
+  }, [theme])
   const {
     activeDocument,
     activeDocumentId: activeTabId,
@@ -4250,7 +4267,16 @@ function App() {
   )
 
   return (
-    <Layout className={`sqltool-layout ${theme}`}>
+    <ConfigProvider
+      theme={{
+        // 深色主题交给 antd 官方算法统一处理组件内部边框/背景/文字颜色，
+        // 避免表格、输入框、弹窗等残留浅色边框。
+        algorithm: theme === 'dark'
+          ? antdTheme.darkAlgorithm
+          : antdTheme.defaultAlgorithm,
+      }}
+    >
+      <Layout className={`sqltool-layout ${theme}`}>
       <Header className="sqltool-header">
         <AppMenu
           commands={commands}
@@ -4384,6 +4410,7 @@ function App() {
                 documents={documents}
                 activeDocumentId={activeTabId}
                 surface={surface}
+                theme={theme}
                 onActivate={activateDocument}
                 onClose={(documentId) => {
                   void closeDocumentSafely(documentId)
@@ -4852,6 +4879,7 @@ function App() {
         }}
       />
     </Layout>
+    </ConfigProvider>
   )
 }
 

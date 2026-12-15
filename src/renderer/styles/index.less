@@ -14,44 +14,30 @@ body, html, #root {
   overflow: hidden;
 }
 
+/*
+ * 此处仅保留历史查询/片段面板等通用样式。
+ * 所有颜色统一引用 shell.less 中定义的主题变量，
+ * 不再为深色主题单独写死颜色，避免遗漏造成白色边框。
+ */
 .sqltool-layout {
-  background: #ffffff;
-  
-  &.dark {
-    background: #1e1e1e;
-  }
+  background: var(--surface);
 }
 
 .sqltool-header {
-  background: #f5f5f5;
-  border-bottom: 1px solid #e0e0e0;
-  height: 80px;
-  
-  .dark & {
-    background: #252526;
-    border-bottom: 1px solid #3c3c3c;
-  }
+  background: var(--chrome);
+  border-bottom: 1px solid var(--border);
 }
 
 .sqltool-content {
-  background: #fafafa;
+  background: var(--surface);
   flex: 1;
   overflow: hidden;
-  
-  .dark & {
-    background: #1e1e1e;
-  }
 }
 
 .sqltool-footer {
-  background: #f0f0f0;
-  border-top: 1px solid #d0d0d0;
+  background: var(--chrome);
+  border-top: 1px solid var(--border);
   height: 28px;
-  
-  .dark & {
-    background: #252526;
-    border-top: 1px solid #3c3c3c;
-  }
 }
 
 ::-webkit-scrollbar {
@@ -60,85 +46,51 @@ body, html, #root {
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f1f1;
-  
-  .dark & {
-    background: #252526;
-  }
+  background: var(--surface-muted);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #c1c1c1;
+  background: color-mix(in srgb, var(--text-muted) 45%, transparent);
   border-radius: 4px;
-  
+
   &:hover {
-    background: #a1a1a1;
-  }
-  
-  .dark & {
-    background: #4a4a4a;
-    
-    &:hover {
-      background: #5a5a5a;
-    }
+    background: color-mix(in srgb, var(--text-muted) 65%, transparent);
   }
 }
 
 .ant-layout-sider {
-  background: #ffffff;
-  border-right: 1px solid #e0e0e0;
-  
-  .dark & {
-    background: #252526;
-    border-right: 1px solid #3c3c3c;
-  }
+  background: var(--surface);
+  border-right: 1px solid var(--border);
 }
 
 .ant-layout-content {
-  background: #ffffff;
-  
-  .dark & {
-    background: #1e1e1e;
-  }
+  background: var(--surface);
 }
 
 .ant-tree-title {
   font-size: 13px;
-  
-  .dark & {
-    color: #d4d4d4;
-  }
+  color: var(--text);
 }
 
 .ant-tabs-tab {
   font-size: 13px;
-  
-  .dark & {
-    color: #d4d4d4;
-    
-    &.ant-tabs-tab-active {
-      color: #007acc;
-    }
+  color: var(--text);
+
+  &.ant-tabs-tab-active {
+    color: var(--primary);
   }
 }
 
 .ant-table-cell {
   font-size: 12px;
-  
-  .dark & {
-    color: #d4d4d4;
-    border-color: #3c3c3c;
-  }
+  color: var(--text);
+  border-color: var(--border-soft);
 }
 
 .ant-table-thead > tr > th {
-  background: #fafafa;
+  background: var(--surface-muted);
+  color: var(--text);
   font-weight: 600;
-  
-  .dark & {
-    background: #252526;
-    color: #d4d4d4;
-  }
 }
 
 .query-history-panel {
@@ -152,22 +104,18 @@ body, html, #root {
   justify-content: space-between;
   align-items: center;
   padding: 12px;
-  border-bottom: 1px solid #e0e0e0;
-  
-  .dark & {
-    border-bottom-color: #3c3c3c;
-  }
-  
+  border-bottom: 1px solid var(--border);
+
   .header-left {
     display: flex;
     align-items: center;
     gap: 8px;
   }
-  
+
   .header-icon {
     font-size: 16px;
   }
-  
+
   .header-title {
     font-weight: 600;
     font-size: 14px;
@@ -176,11 +124,7 @@ body, html, #root {
 
 .search-bar {
   padding: 8px 12px;
-  border-bottom: 1px solid #e0e0e0;
-  
-  .dark & {
-    border-bottom-color: #3c3c3c;
-  }
+  border-bottom: 1px solid var(--border);
 }
 
 .history-list {
@@ -190,16 +134,12 @@ body, html, #root {
 
 .history-item {
   padding: 8px 12px;
-  border-bottom: 1px solid #f0f0f0;
-  
-  .dark & {
-    border-bottom-color: #3c3c3c;
-  }
-  
+  border-bottom: 1px solid var(--border-soft);
+
   &.success .history-content {
     background: rgba(72, 187, 120, 0.05);
   }
-  
+
   &.error .history-content {
     background: rgba(245, 108, 108, 0.05);
   }
@@ -220,22 +160,14 @@ body, html, #root {
 
 .history-time {
   font-size: 11px;
-  color: #999;
-  
-  .dark & {
-    color: #888;
-  }
+  color: var(--text-muted);
 }
 
 .history-sql {
   font-size: 12px;
-  color: #333;
+  color: var(--text);
   margin-bottom: 4px;
   word-break: break-all;
-  
-  .dark & {
-    color: #d4d4d4;
-  }
 }
 
 .history-meta {
@@ -245,11 +177,7 @@ body, html, #root {
 
 .meta-item {
   font-size: 11px;
-  color: #666;
-  
-  .dark & {
-    color: #aaa;
-  }
+  color: var(--text-muted);
 }
 
 .snippet-panel {
@@ -269,11 +197,7 @@ body, html, #root {
 
 .snippet-item {
   padding: 8px 12px;
-  border-bottom: 1px solid #f0f0f0;
-  
-  .dark & {
-    border-bottom-color: #3c3c3c;
-  }
+  border-bottom: 1px solid var(--border-soft);
 }
 
 .snippet-content {
@@ -290,32 +214,20 @@ body, html, #root {
 .snippet-name {
   font-weight: 600;
   font-size: 13px;
-  color: #333;
-  
-  .dark & {
-    color: #d4d4d4;
-  }
+  color: var(--text);
 }
 
 .snippet-description {
   font-size: 11px;
-  color: #666;
+  color: var(--text-muted);
   margin-bottom: 4px;
-  
-  .dark & {
-    color: #888;
-  }
 }
 
 .snippet-sql {
   font-size: 12px;
-  color: #333;
+  color: var(--text);
   font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
   word-break: break-all;
-  
-  .dark & {
-    color: #d4d4d4;
-  }
 }
 
 .snippet-variables {
@@ -327,21 +239,13 @@ body, html, #root {
 
 .variables-label {
   font-size: 11px;
-  color: #999;
-  
-  .dark & {
-    color: #666;
-  }
+  color: var(--text-muted);
 }
 
 .variable-tag {
   font-size: 11px;
-  color: #1890ff;
-  background: rgba(24, 144, 255, 0.1);
+  color: var(--primary);
+  background: var(--primary-soft);
   padding: 1px 6px;
   border-radius: 3px;
-  
-  .dark & {
-    background: rgba(24, 144, 255, 0.2);
-  }
 }

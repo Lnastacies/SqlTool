@@ -46,6 +46,8 @@ interface WorkspaceHostProps {
   documents: WorkspaceDocument[]
   activeDocumentId: string
   surface: WorkspaceSurface
+  /** 应用主题，用于查询编辑器等需要跟随明暗切换的子面板 */
+  theme: 'light' | 'dark'
   connections: Map<string, ConnectionData>
   activeConnections: Set<string>
   selectedConnection: ConnectionData | null
@@ -129,6 +131,7 @@ export default function WorkspaceHost({
   documents,
   activeDocumentId,
   surface,
+  theme,
   connections,
   activeConnections,
   selectedConnection,
@@ -299,6 +302,7 @@ export default function WorkspaceHost({
               children: document.kind === 'query' ? (
                 <QueryWorkspace
                   document={document}
+                  theme={theme}
                   connections={connections}
                   activeConnections={activeConnections}
                   onExecute={onExecuteQuery}

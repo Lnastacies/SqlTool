@@ -219,7 +219,7 @@
 
 .database-overview__search:focus-within,
 .table-overview__search:focus-within {
-  border-color: #8fc5ef;
+  border-color: var(--primary-border);
 }
 
 .database-overview__search input,
@@ -437,7 +437,7 @@
 }
 
 .object-browser__search:focus-within {
-  border-color: #8fc5ef;
+  border-color: var(--primary-border);
 }
 
 .object-browser__search input {
@@ -977,6 +977,8 @@
   min-height: 180px;
   flex: 1 1 47%;
   overflow: hidden;
+  /* Monaco 加载完成前也保持与应用主题一致的底色，避免闪黑/闪白 */
+  background: var(--surface);
 }
 
 .sqltool-layout .query-results {
@@ -1199,12 +1201,12 @@
 }
 
 .query-message--error {
-  color: #cf3b37;
-  background: rgba(207, 59, 55, 0.06);
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
 
 .query-message--warning {
-  color: #b66a12;
+  color: var(--warning);
 }
 
 .sqltool-layout .sqltool-right-panel {
@@ -2352,25 +2354,10 @@ body.data-column-resizing * {
 }
 
 /*
- * 导出弹窗通过 Portal 挂到 body 下，不在 .sqltool-layout 内，
- * 无法继承 layout 上定义的主题变量，导致 --primary/--surface 等全部为空：
- * 选中卡片背景与边框失效，看起来和未选中完全一样。
- * 这里给弹窗补齐浅色主题变量，保证弹窗内所有 table-export 样式正常生效。
+ * 导出弹窗通过 Portal 挂到 body 下，不在 .sqltool-layout 内。
+ * 主题变量已在 shell.less 的 :root / body.dark 上全局定义，
+ * 弹窗可直接继承，无需再写死一套浅色变量。
  */
-.table-export-modal {
-  --chrome: #f3f3f3;
-  --chrome-strong: #ebebeb;
-  --surface: #ffffff;
-  --surface-muted: #f8f8f8;
-  --border: #d9d9d9;
-  --border-soft: #e8e8e8;
-  --text: #252525;
-  --text-muted: #6f6f6f;
-  --primary: #1684d8;
-  --primary-soft: #dceeff;
-  --hover: #edf5fc;
-}
-
 .table-export-modal .ant-modal-body {
   padding-top: 10px;
   overflow-x: hidden;

@@ -31,6 +31,8 @@ const QUERY_EDITOR_OPTIONS = {
 
 interface QueryWorkspaceProps {
   document: QueryWorkspaceDocument
+  /** 当前应用主题：查询编辑器必须跟随，避免浅色界面出现固定黑底编辑区 */
+  theme: 'light' | 'dark'
   connections: Map<string, ConnectionData>
   activeConnections: Set<string>
   onExecute: (documentId: string, mode: QueryExecutionMode) => void
@@ -51,6 +53,7 @@ interface QueryWorkspaceProps {
 
 export default function QueryWorkspace({
   document,
+  theme,
   connections,
   activeConnections,
   onExecute,
@@ -142,6 +145,15 @@ export default function QueryWorkspace({
       })
   }, [document])
 
+  // 关键主题日志：切换明暗主题时记录编辑器实际使用的 Monaco 主题，便于排查黑底问题
+  useEffect(() => {
+    void window.logger?.write(
+      'info',
+      'QueryWorkspace',
+      `查询编辑器应用主题: 会话=${document.id}, 主题=${theme}, Monaco=${theme === 'dark' ? 'sqltool-dark' : 'sqltool-light'}`,
+    )
+  }, [document.id, theme])
+
   return (
     <div className="query-panel">
       <QueryWorkspaceToolbar
@@ -160,7 +172,7 @@ export default function QueryWorkspace({
         <Editor
           height="100%"
           language="sql"
-          theme="vs-dark"
+          theme={theme === 'dark' ? 'sqltool-dark' : 'sqltool-light'}
           // 非受控初始化：输入过程由 Monaco 内部维护，避免受控值回流造成光标跳动与重渲染
           defaultValue={document.sql}
           onMount={handleEditorMount}

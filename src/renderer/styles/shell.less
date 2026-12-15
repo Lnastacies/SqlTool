@@ -1,4 +1,10 @@
-.sqltool-layout {
+/*
+ * 主题变量统一入口：
+ * - :root 提供浅色基线，body.dark 覆盖深色值；
+ * - Modal/Dropdown 等 Portal 直接挂在 body 下，也能继承同一套变量，
+ *   避免弹窗内 var(--border) 为空导致边框、背景丢失或残留浅色。
+ */
+.theme-light() {
   --chrome: #f3f3f3;
   --chrome-strong: #ebebeb;
   --surface: #ffffff;
@@ -9,16 +15,13 @@
   --text-muted: #6f6f6f;
   --primary: #1684d8;
   --primary-soft: #dceeff;
+  --primary-border: #8fc5ef;
   --hover: #edf5fc;
-  height: 100vh;
-  min-width: 1024px;
-  margin: 0;
-  color: var(--text);
-  background: var(--surface);
-  font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  --danger: #cf3b37;
+  --warning: #b66a12;
 }
 
-.sqltool-layout.dark {
+.theme-dark() {
   --chrome: #292b2f;
   --chrome-strong: #24262a;
   --surface: #1f2125;
@@ -29,7 +32,32 @@
   --text-muted: #a6abb4;
   --primary: #4aa8ed;
   --primary-soft: #183c58;
+  --primary-border: #2f5d80;
   --hover: #303943;
+  --danger: #ff6b6b;
+  --warning: #e0b668;
+}
+
+:root {
+  .theme-light();
+}
+
+body.dark {
+  .theme-dark();
+}
+
+.sqltool-layout {
+  .theme-light();
+  height: 100vh;
+  min-width: 1024px;
+  margin: 0;
+  color: var(--text);
+  background: var(--surface);
+  font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+}
+
+.sqltool-layout.dark {
+  .theme-dark();
 }
 
 .sqltool-layout .sqltool-header {
@@ -87,7 +115,7 @@
 }
 
 .app-menu__command kbd {
-  color: #858585;
+  color: var(--text-muted);
   font-family: "Segoe UI", sans-serif;
   font-size: 11px;
 }
@@ -121,7 +149,7 @@
 
 .unsaved-changes-dialog__message {
   margin: 4px 0 2px;
-  color: rgba(0, 0, 0, 0.65);
+  color: var(--text-muted);
   font-size: 12px;
   line-height: 1.7;
 }
@@ -173,7 +201,7 @@
 .tool-command:hover,
 .tool-command--active {
   background: var(--hover);
-  border-color: #bfd8ec;
+  border-color: var(--primary-border);
 }
 
 .tool-command--active {
@@ -298,7 +326,7 @@
   flex: 0 0 27px;
   align-items: center;
   gap: 3px;
-  color: #9a9a9a;
+  color: var(--text-muted);
   border-bottom: 1px solid var(--border-soft);
   box-sizing: border-box;
 }
@@ -365,7 +393,7 @@
 .connection-tree .ant-tree-node-selected {
   color: var(--text) !important;
   background: var(--primary-soft) !important;
-  outline: 1px solid #8fc5ef;
+  outline: 1px solid var(--primary-border);
   outline-offset: -1px;
 }
 
@@ -467,7 +495,7 @@
 
 .connection-dialog__advanced {
   padding-top: 12px;
-  border-top: 1px solid #ededed;
+  border-top: 1px solid var(--border-soft);
 }
 
 .connection-dialog .ant-form-item {
@@ -483,11 +511,11 @@
   display: flex;
   align-items: center;
   padding: 4px 10px;
-  color: #666;
+  color: var(--text-muted);
   font-size: 12px;
   line-height: 20px;
-  background: #f7f8fa;
-  border: 1px solid #e6e8eb;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-soft);
   border-radius: 6px;
   box-sizing: border-box;
 }
@@ -503,7 +531,7 @@
 .connection-color-swatch {
   width: 10px;
   height: 10px;
-  border: 1px solid rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--border);
   border-radius: 50%;
   box-sizing: border-box;
 }
