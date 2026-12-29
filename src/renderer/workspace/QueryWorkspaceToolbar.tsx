@@ -8,6 +8,7 @@ import RollbackOutlined from '@ant-design/icons/RollbackOutlined'
 import StopOutlined from '@ant-design/icons/StopOutlined'
 import SwapOutlined from '@ant-design/icons/SwapOutlined'
 import type { ConnectionData } from '../types'
+import { normalizeConnectionColor } from '../features/connections/connectionEnvColor'
 import type { QueryExecutionMode } from './queryExecutionSql'
 import type { QueryWorkspaceDocument } from './workspaceTypes'
 
@@ -40,6 +41,27 @@ export default function QueryWorkspaceToolbar({
     ),
     [activeConnections, connections],
   )
+  // 连接下拉项带上环境标识色圆点，切换连接时能直接看到所处环境
+  const connectionOptions = useMemo(
+    () => activeConnectionList.map(connection => {
+      const color = normalizeConnectionColor(connection.color)
+      return {
+        value: connection.id,
+        label: (
+          <span className="query-toolbar__connection-option">
+            {color && (
+              <span
+                className="query-toolbar__connection-dot"
+                style={{ backgroundColor: color }}
+              />
+            )}
+            <span>{connection.name}</span>
+          </span>
+        ),
+      }
+    }),
+    [activeConnectionList],
+  )
   const isExecuting = document.executionState !== 'idle'
   const hasTransaction = document.transactionState !== 'idle'
   const transactionLabel = document.transactionState === 'active'
@@ -63,10 +85,7 @@ export default function QueryWorkspaceToolbar({
           value={document.connId || undefined}
           disabled={isExecuting || hasTransaction}
           onChange={connId => onContextChange({ connId, database: '' })}
-          options={activeConnectionList.map(connection => ({
-            label: connection.name,
-            value: connection.id,
-          }))}
+          options={connectionOptions}
         />
         <Select
           size="small"

@@ -4,6 +4,21 @@ import ReloadOutlined from '@ant-design/icons/ReloadOutlined'
 import UnorderedListOutlined from '@ant-design/icons/UnorderedListOutlined'
 import TableOutlined from '@ant-design/icons/TableOutlined'
 import PictureOutlined from '@ant-design/icons/PictureOutlined'
+import {
+  connectionColorLabel,
+  connectionEnvStyle,
+  normalizeConnectionColor,
+} from '../features/connections/connectionEnvColor'
+
+/** 状态栏展示的当前环境上下文（由激活文档/选中连接推导） */
+export interface StatusBarEnvironment {
+  /** 连接名称 */
+  name: string
+  /** 连接配置上的环境标识色 */
+  color?: string
+  /** 连接当前是否处于已连接状态 */
+  connected: boolean
+}
 
 interface StatusBarProps {
   status: {
@@ -12,12 +27,38 @@ interface StatusBarProps {
     executionTime: string
     recordCount: number
   }
+  /** 当前环境：用标识色提示“现在操作的是哪个环境” */
+  environment?: StatusBarEnvironment
 }
 
-function StatusBar({ status }: StatusBarProps) {
+function StatusBar({ status, environment }: StatusBarProps) {
+  const envColor = normalizeConnectionColor(environment?.color)
+  const envColorLabel = connectionColorLabel(environment?.color)
+  const environmentTitle = environment
+    ? `当前环境：${environment.name} · ${
+      envColorLabel ? `标识色 ${envColorLabel}` : '未设置环境标识色'
+    }`
+    : '当前环境：未选择连接'
+
   return (
-    <div className="sqltool-status-bar">
+    <div
+      className={`sqltool-status-bar${envColor ? ' sqltool-status-bar--env' : ''}`}
+      style={connectionEnvStyle(envColor)}
+    >
       <div className="status-left">
+        {environment && (
+          <span className="status-item status-env" title={environmentTitle}>
+            <span
+              className={`status-env__dot${
+                environment.connected ? '' : ' status-env__dot--idle'
+              }`}
+            />
+            <span className="status-env__name">{environment.name}</span>
+            <span className="status-env__color">
+              {envColorLabel || '未设置'}
+            </span>
+          </span>
+        )}
         <span className="status-item">
           <span className={status.connection.includes('已连接') ? 'status-online' : 'status-offline'}>●</span>
           <span>{status.connection}</span>

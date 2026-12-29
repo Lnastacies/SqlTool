@@ -418,6 +418,25 @@ body.dark {
   font-weight: 700;
 }
 
+/*
+ * 连接节点的环境标识色：左侧 3px 色条 + 整行淡色底 + 图标同色，
+ * 让同一棵树里的开发/测试/生产连接一眼可分；未配置颜色时不加 --env 类，视觉保持原样。
+ * 淡底透明度按主题取值，深色下略高，保证在深色背景上仍能看出色相。
+ */
+.connection-tree .tree-node-title--env {
+  padding-left: 4px;
+  background: color-mix(in srgb, var(--env-accent) 10%, transparent);
+  border-left: 3px solid var(--env-accent);
+}
+
+.sqltool-layout.dark .connection-tree .tree-node-title--env {
+  background: color-mix(in srgb, var(--env-accent) 22%, transparent);
+}
+
+.connection-tree .tree-node-title--env .tree-icon--connection {
+  color: color-mix(in srgb, var(--env-accent) 85%, var(--text));
+}
+
 .tree-node-size {
   margin-left: auto;
   flex: 0 0 auto;
@@ -496,6 +515,12 @@ body.dark {
 .connection-dialog__advanced {
   padding-top: 12px;
   border-top: 1px solid var(--border-soft);
+}
+
+/* 环境标识色独占一行，避免与超时/字符集挤在同一行里被压缩 */
+.connection-dialog__color {
+  grid-column: 1 / -1;
+  margin-bottom: 0 !important;
 }
 
 .connection-dialog .ant-form-item {
@@ -788,4 +813,58 @@ body.dark {
 .sqltool-layout .status-btn:hover {
   color: var(--primary);
   background: var(--hover);
+}
+
+/*
+ * 环境标识色在状态栏的落点：
+ * - 状态栏顶部 2px 色线：任何时刻都能看到当前环境色；
+ * - 左侧环境徽标：圆点 + 连接名 + 颜色中文名，深浅色主题共用同一份 color-mix 推导。
+ */
+.sqltool-layout .sqltool-status-bar--env {
+  box-shadow: inset 0 2px 0 var(--env-accent);
+}
+
+.sqltool-layout .status-env {
+  gap: 5px;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--env-accent, var(--text-muted)) 12%, transparent);
+}
+
+.sqltool-layout .status-env__dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--env-accent, var(--text-muted));
+  box-shadow: 0 0 0 1px color-mix(
+    in srgb,
+    var(--env-accent, var(--text-muted)) 45%,
+    transparent
+  );
+}
+
+/* 未连接：空心圆点，避免只靠颜色误判连接状态 */
+.sqltool-layout .status-env__dot--idle {
+  background: transparent;
+  border: 1px solid color-mix(
+    in srgb,
+    var(--env-accent, var(--text-muted)) 70%,
+    transparent
+  );
+  box-sizing: border-box;
+}
+
+.sqltool-layout .status-env__name {
+  color: color-mix(in srgb, var(--env-accent, var(--text)) 70%, var(--text));
+  font-weight: 600;
+}
+
+.sqltool-layout .status-env__color {
+  padding: 0 4px;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 14px;
+  background: color-mix(in srgb, var(--env-accent, var(--text-muted)) 16%, transparent);
+  border-radius: 2px;
 }

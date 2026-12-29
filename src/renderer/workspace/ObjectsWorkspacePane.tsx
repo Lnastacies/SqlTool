@@ -1,8 +1,13 @@
+import type { ReactNode } from 'react'
 import { Button } from 'antd'
 import DatabaseOutlined from '@ant-design/icons/DatabaseOutlined'
 import ObjectBrowser from '../components/ObjectBrowser'
 import ConnectionDatabaseOverview from './ConnectionDatabaseOverview'
 import DatabaseTableOverview from './DatabaseTableOverview'
+import {
+  connectionEnvStyle,
+  normalizeConnectionColor,
+} from '../features/connections/connectionEnvColor'
 import type {
   DatabaseObjectCategory,
   DatabaseObjectSelection,
@@ -20,6 +25,8 @@ import type {
 } from '../types'
 
 interface ObjectsWorkspacePaneProps {
+  /** 当前选中库/连接的环境标识色，用于标题栏左侧色条与图标同色 */
+  envColor?: string
   selectedConnection: ConnectionData | null
   selectedDatabase: { connId: string; database: string } | null
   connectionDatabases: DatabaseSummary[]
@@ -67,6 +74,7 @@ interface ObjectsWorkspacePaneProps {
  * 组件常驻挂载，切走再切回时内部滚动位置与展开状态得以保留。
  */
 export default function ObjectsWorkspacePane({
+  envColor,
   selectedConnection,
   selectedDatabase,
   connectionDatabases,
@@ -95,68 +103,83 @@ export default function ObjectsWorkspacePane({
   onNewQuery,
   onUnavailable,
 }: ObjectsWorkspacePaneProps) {
-  if (selectedDatabase) {
-    if (objectCategory === 'tables') {
+  const envAccent = normalizeConnectionColor(envColor)
+
+  const renderContent = (): ReactNode => {
+    if (selectedDatabase) {
+      if (objectCategory === 'tables') {
+        return (
+          <DatabaseTableOverview
+            database={selectedDatabase.database}
+            rows={tableSummaries}
+            loading={databaseObjectsLoading}
+            error={tableSummariesError}
+            selectedObject={selectedObject}
+            onSelectObject={onSelectObject}
+            onOpenTable={onOpenObject}
+            onTableAction={onTableAction}
+            onBatchAction={onBatchTableAction}
+            onBatchExport={onBatchExportTables}
+            onOpenImportWizard={onOpenImportWizard}
+            onOpenExportWizard={onOpenExportWizard}
+            onRefresh={onRefreshTableSummaries}
+          />
+        )
+      }
       return (
-        <DatabaseTableOverview
+        <ObjectBrowser
+          connectionId={selectedDatabase.connId}
           database={selectedDatabase.database}
-          rows={tableSummaries}
+          category={objectCategory}
+          objects={databaseObjects}
+          backupRecords={databaseBackupRecords}
+          backupVerification={databaseBackupVerification}
           loading={databaseObjectsLoading}
-          error={tableSummariesError}
           selectedObject={selectedObject}
           onSelectObject={onSelectObject}
           onOpenTable={onOpenObject}
           onTableAction={onTableAction}
-          onBatchAction={onBatchTableAction}
-          onBatchExport={onBatchExportTables}
-          onOpenImportWizard={onOpenImportWizard}
-          onOpenExportWizard={onOpenExportWizard}
-          onRefresh={onRefreshTableSummaries}
+          onObjectAction={onObjectAction}
+          onLoadTableMetadata={onLoadTableMetadata}
+          tableStructureRevision={tableStructureRevision}
+          onNewQuery={onNewQuery}
+          onUnavailable={onUnavailable}
         />
       )
     }
-    return (
-      <ObjectBrowser
-        connectionId={selectedDatabase.connId}
-        database={selectedDatabase.database}
-        category={objectCategory}
-        objects={databaseObjects}
-        backupRecords={databaseBackupRecords}
-        backupVerification={databaseBackupVerification}
-        loading={databaseObjectsLoading}
-        selectedObject={selectedObject}
-        onSelectObject={onSelectObject}
-        onOpenTable={onOpenObject}
-        onTableAction={onTableAction}
-        onObjectAction={onObjectAction}
-        onLoadTableMetadata={onLoadTableMetadata}
-        tableStructureRevision={tableStructureRevision}
-        onNewQuery={onNewQuery}
-        onUnavailable={onUnavailable}
-      />
-    )
-  }
 
-  if (selectedConnection) {
+    if (selectedConnection) {
+      return (
+        <ConnectionDatabaseOverview
+          connection={selectedConnection}
+          databases={connectionDatabases}
+          loading={connectionDatabasesLoading}
+          onOpenDatabase={onOpenDatabase}
+          onRefresh={onRefreshConnectionDatabases}
+        />
+      )
+    }
+
     return (
-      <ConnectionDatabaseOverview
-        connection={selectedConnection}
-        databases={connectionDatabases}
-        loading={connectionDatabasesLoading}
-        onOpenDatabase={onOpenDatabase}
-        onRefresh={onRefreshConnectionDatabases}
-      />
+      <div className="empty-center-panel">
+        <div className="empty-icon"><DatabaseOutlined /></div>
+        <h3>选择一个数据库</h3>
+        <p>从左侧连接树选择数据库以浏览对象</p>
+        <Button type="primary" size="small" onClick={onNewQuery}>
+          新建查询
+        </Button>
+      </div>
     )
   }
 
   return (
-    <div className="empty-center-panel">
-      <div className="empty-icon"><DatabaseOutlined /></div>
-      <h3>选择一个数据库</h3>
-      <p>从左侧连接树选择数据库以浏览对象</p>
-      <Button type="primary" size="small" onClick={onNewQuery}>
-        新建查询
-      </Button>
+    <div
+      className={`objects-workspace-pane${
+        envAccent ? ' objects-workspace-pane--env' : ''
+      }`}
+      style={connectionEnvStyle(envAccent)}
+    >
+      {renderContent()}
     </div>
   )
 }

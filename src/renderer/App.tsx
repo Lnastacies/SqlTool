@@ -4,7 +4,7 @@ import AppMenu from './components/AppMenu'
 import LeftPanel from './components/LeftPanel'
 import RightPanel from './components/RightPanel'
 import Toolbar from './components/Toolbar'
-import StatusBar from './components/StatusBar'
+import StatusBar, { type StatusBarEnvironment } from './components/StatusBar'
 import AboutDialog from './components/AboutDialog'
 import ChangelogDialog from './components/ChangelogDialog'
 import DatabaseHelpDialog from './features/help/DatabaseHelpDialog'
@@ -3748,6 +3748,25 @@ function App() {
     ? selectedConnection
     : null
 
+  /**
+   * 当前环境上下文：文档表面看激活文档所属连接，对象浏览看当前选中库/连接。
+   * 状态栏环境标识与工作区着色共用这份推导结果，避免两处口径不一致。
+   */
+  const activeEnvironmentConnId = surface === 'objects'
+    ? selectedDatabase?.connId || selectedConnection?.id
+    : activeDocument?.connId
+  const activeEnvironmentConnection = activeEnvironmentConnId
+    ? connections.get(activeEnvironmentConnId)
+    : undefined
+  const statusEnvironment: StatusBarEnvironment | undefined =
+    activeEnvironmentConnection
+      ? {
+        name: activeEnvironmentConnection.name,
+        color: activeEnvironmentConnection.color,
+        connected: activeConnections.has(activeEnvironmentConnection.id),
+      }
+      : undefined
+
   const sqlFileCommands = useSqlFileCommands({
     activeDocument,
     defaultContext: activeSelectedDatabase || {
@@ -4652,7 +4671,7 @@ function App() {
       </Content>
 
       <Footer className="sqltool-footer">
-        <StatusBar status={status} />
+        <StatusBar status={status} environment={statusEnvironment} />
       </Footer>
 
       <UnsavedChangesDialog

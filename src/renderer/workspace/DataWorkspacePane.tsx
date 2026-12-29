@@ -2,10 +2,16 @@ import React, { memo, useEffect } from 'react'
 import type { TableDataQuery, TableMutationBatch } from '../types'
 import DataWorkspace from './DataWorkspace'
 import { writeWorkspaceLog } from './workspaceLog'
+import {
+  connectionEnvStyle,
+  normalizeConnectionColor,
+} from '../features/connections/connectionEnvColor'
 import type { DataWorkspaceDocument } from './workspaceTypes'
 
 interface DataWorkspacePaneProps {
   document: DataWorkspaceDocument
+  /** 环境标识色：给数据工作区工具条加左侧色条，避免误在生产环境改数据 */
+  envColor?: string
   onLoadData: (
     documentId: string,
     page: number,
@@ -23,6 +29,7 @@ interface DataWorkspacePaneProps {
 
 function DataWorkspacePane({
   document,
+  envColor,
   onLoadData,
   onCommitData,
   onDirtyData,
@@ -42,17 +49,24 @@ function DataWorkspacePane({
   }, [document.id, document.objectName])
 
   return (
-    <DataWorkspace
-      document={document}
-      onLoad={(page, pageSize, query) => {
-        onLoadData(document.id, page, pageSize, query)
-      }}
-      onCommit={updates => onCommitData(document.id, updates)}
-      onDirtyChange={dirty => onDirtyData(document.id, dirty)}
-      onExport={() => (
-        onExport?.(document.connId, document.database, document.objectName)
-      )}
-    />
+    <div
+      className={`data-workspace-pane${
+        normalizeConnectionColor(envColor) ? ' data-workspace-pane--env' : ''
+      }`}
+      style={connectionEnvStyle(envColor)}
+    >
+      <DataWorkspace
+        document={document}
+        onLoad={(page, pageSize, query) => {
+          onLoadData(document.id, page, pageSize, query)
+        }}
+        onCommit={updates => onCommitData(document.id, updates)}
+        onDirtyChange={dirty => onDirtyData(document.id, dirty)}
+        onExport={() => (
+          onExport?.(document.connId, document.database, document.objectName)
+        )}
+      />
+    </div>
   )
 }
 

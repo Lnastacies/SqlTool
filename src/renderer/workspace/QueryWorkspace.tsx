@@ -5,6 +5,10 @@ import type { ConnectionData } from '../types'
 import type { QueryExecutionMode } from './queryExecutionSql'
 import QueryResultPanel from './QueryResultPanel'
 import QueryWorkspaceToolbar from './QueryWorkspaceToolbar'
+import {
+  connectionEnvStyle,
+  normalizeConnectionColor,
+} from '../features/connections/connectionEnvColor'
 import type { QueryWorkspaceDocument } from './workspaceTypes'
 import { buildQueryResultCsv } from './queryResultCsv'
 import { useQueryEditor } from './useQueryEditor'
@@ -155,7 +159,14 @@ export default function QueryWorkspace({
   }, [document.id, theme])
 
   return (
-    <div className="query-panel">
+    <div
+      className={`query-panel${
+        normalizeConnectionColor(connections.get(document.connId)?.color)
+          ? ' query-panel--env'
+          : ''
+      }`}
+      style={connectionEnvStyle(connections.get(document.connId)?.color)}
+    >
       <QueryWorkspaceToolbar
         document={document}
         connections={connections}

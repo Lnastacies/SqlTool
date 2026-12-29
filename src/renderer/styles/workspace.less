@@ -16,6 +16,29 @@
   background: var(--surface);
 }
 
+/* 对象浏览外层包装：把环境标识色传给内部各标题栏 */
+.objects-workspace-pane {
+  height: 100%;
+  min-height: 0;
+}
+
+/*
+ * 对象浏览区标题栏：左侧环境色条 + 图标同色，
+ * 数据库明细、表清单、视图/函数等对象列表共用同一套标识规则。
+ */
+.objects-workspace-pane--env .database-overview__titlebar,
+.objects-workspace-pane--env .table-overview__titlebar,
+.objects-workspace-pane--env .object-browser__titlebar {
+  padding-left: 6px;
+  border-left: 3px solid var(--env-accent);
+}
+
+.objects-workspace-pane--env .database-overview__titlebar > .anticon,
+.objects-workspace-pane--env .table-overview__titlebar > .anticon,
+.objects-workspace-pane--env .object-browser__category-icon {
+  color: color-mix(in srgb, var(--env-accent) 85%, var(--text));
+}
+
 .database-overview__titlebar,
 .table-overview__titlebar {
   display: flex;
@@ -915,6 +938,26 @@
   box-shadow: inset 0 2px var(--primary);
 }
 
+/*
+ * 工作区顶部环境标识：
+ * - 页签栏底边线换成当前环境色；
+ * - 激活页签顶部 2px 高亮同色，切换页签即可看到所处环境变化。
+ */
+.sqltool-layout
+  .sqltool-center-panel--env
+  > .ant-tabs
+  > .ant-tabs-nav {
+  border-bottom-color: var(--env-accent);
+}
+
+.sqltool-layout
+  .sqltool-center-panel--env
+  > .ant-tabs
+  > .ant-tabs-nav
+  .ant-tabs-tab-active {
+  box-shadow: inset 0 2px var(--env-accent);
+}
+
 .sqltool-layout .query-panel {
   display: flex;
   /* 页签 content-holder 已扣除顶部导航高度，且 tabpane 通过 inset:0 占满，此处直接 100%，避免双重扣除产生底部空白 */
@@ -958,6 +1001,25 @@
 
 .query-toolbar__database {
   width: 146px;
+}
+
+/* 连接下拉项内的环境标识色圆点（下拉浮层挂在 body 上，色值用内联背景保证可见） */
+.query-toolbar__connection-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.query-toolbar__connection-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+}
+
+/* 查询工作区：工具条左侧环境色条，提示当前 SQL 将发往哪个环境 */
+.sqltool-layout .query-panel--env .query-toolbar {
+  border-left: 3px solid var(--env-accent);
 }
 
 .query-toolbar__spacer {
@@ -1291,6 +1353,20 @@
   font-weight: 700;
 }
 
+/* 页签环境标识点：颜色来自所属连接配置，色值通过 --env-accent 内联注入 */
+.workspace-tab-env {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--env-accent);
+  box-shadow: 0 0 0 1px color-mix(
+    in srgb,
+    var(--env-accent) 45%,
+    transparent
+  );
+}
+
 .workspace-placeholder {
   display: flex;
   height: 100%;
@@ -1342,6 +1418,17 @@
   background: var(--surface-muted);
   border-bottom: 1px solid var(--border);
   box-sizing: border-box;
+}
+
+/* 数据工作区外层包装：承载环境标识色变量 */
+.data-workspace-pane {
+  height: 100%;
+  min-height: 0;
+}
+
+/* 数据工作区：工具条左侧环境色条，避免在生产环境误改数据 */
+.data-workspace-pane--env .data-workspace__toolbar {
+  border-left: 3px solid var(--env-accent);
 }
 
 .data-workspace__commands {

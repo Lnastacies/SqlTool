@@ -21,6 +21,10 @@ import TableOutlined from '@ant-design/icons/TableOutlined'
 import type { ConnectionData, ConnectionGroup } from '../types'
 import type { ConnectionTreeItem } from '../features/connections/connectionTree'
 import { buildConnectionContextMenu } from '../features/connections/connectionContextMenu'
+import {
+  connectionEnvStyle,
+  normalizeConnectionColor,
+} from '../features/connections/connectionEnvColor'
 import { buildDatabaseContextMenu } from '../features/databases/databaseContextMenu'
 import {
   buildDatabaseObjectContextMenu,
@@ -352,25 +356,22 @@ function LeftPanel(props: LeftPanelProps) {
 
   // 节点 title 渲染：不再包 Dropdown，仅保留视觉 span + data-node-key 供统一菜单反查
   const renderTreeNodes = useCallback((nodes: ConnectionTreeItem[]): any[] => nodes.map(node => {
+    // 连接节点带上环境标识色：整行色条 + 淡色底 + 图标同色，未配置颜色时保持原样
     const connectionColor = node.type === 'connection' && node.connId
-      ? connections.get(node.connId)?.color
+      ? normalizeConnectionColor(connections.get(node.connId)?.color)
       : undefined
     const isOpenDatabase = node.type === 'database'
       && Boolean(node.database && node.children)
     const icon = node.type === 'connection'
-      ? (
-        <HddOutlined
-          className="tree-icon tree-icon--connection"
-          style={connectionColor ? { color: connectionColor } : undefined}
-        />
-      )
+      ? <HddOutlined className="tree-icon tree-icon--connection" />
       : iconMap[node.type] || ''
 
     return {
       key: node.key,
       title: (
         <span
-          className="tree-node-title"
+          className={`tree-node-title${connectionColor ? ' tree-node-title--env' : ''}`}
+          style={connectionEnvStyle(connectionColor)}
           data-node-key={node.key}
           onContextMenu={(e) => {
             // 阻止默认 + 选中表节点，菜单弹出由外层 Dropdown 统一处理

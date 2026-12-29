@@ -21,6 +21,8 @@ import type {
 import {
   mysqlCharsetOptions,
 } from '../features/databases/createDatabaseEncodingOptions'
+import { CONNECTION_COLOR_OPTIONS } from '../features/connections/connectionColors'
+import { normalizeConnectionColor } from '../features/connections/connectionEnvColor'
 
 interface ConnectionDialogProps {
   connection?: ConnectionData
@@ -52,6 +54,33 @@ const defaultPorts: Record<DatabaseType, number> = {
   PostgreSQL: 5432,
   'SQL Server': 1433,
   SQLite: 0,
+}
+
+/**
+ * 环境标识色下拉：表单里存的是选项 key（默认/红色/绿色…），
+ * 保存时再映射回真实颜色值，避免把 undefined 当作选项值导致受控告警。
+ */
+const colorSelectOptions = CONNECTION_COLOR_OPTIONS.map(option => ({
+  value: option.key,
+  label: (
+    <span className="connection-color-menu-item">
+      <span
+        className={`connection-color-swatch${
+          option.value ? '' : ' connection-color-swatch--default'
+        }`}
+        style={option.value ? { backgroundColor: option.value } : undefined}
+      />
+      <span>{option.label}</span>
+    </span>
+  ),
+}))
+
+/** 已有颜色反查下拉 key，未设置或非法颜色回落到「默认」 */
+function colorOptionKey(color?: string): string {
+  const normalized = normalizeConnectionColor(color)
+  return CONNECTION_COLOR_OPTIONS.find(
+    option => normalizeConnectionColor(option.value) === normalized,
+  )?.key || 'default'
 }
 
 function ConnectionDialog({
@@ -88,7 +117,10 @@ function ConnectionDialog({
       charset: values.type === 'MySQL'
         ? values.charset?.trim() || 'utf8mb4'
         : undefined,
-      color: connection?.color || initialDraft?.color,
+      // 表单存的是颜色选项 key，这里映射回实际色值（「默认」即不设置）
+      color: CONNECTION_COLOR_OPTIONS.find(
+        option => option.key === values.color,
+      )?.value,
     }
   }
 
@@ -131,12 +163,14 @@ function ConnectionDialog({
       ...connection,
       groupId: connection.groupId || undefined,
       charset: connection.charset || 'utf8mb4',
+      color: colorOptionKey(connection.color),
     }
     : initialDraft
       ? {
         ...initialDraft,
         groupId: initialDraft.groupId || undefined,
         charset: initialDraft.charset || 'utf8mb4',
+        color: colorOptionKey(initialDraft.color),
       }
     : {
       name: '',
@@ -149,6 +183,7 @@ function ConnectionDialog({
       database: '',
       timeout: 30,
       charset: 'utf8mb4',
+      color: 'default',
     }
   const charsetOptions = mysqlCharsetOptions(
     undefined,
@@ -303,6 +338,14 @@ function ConnectionDialog({
               disabled={type !== 'MySQL'}
               placeholder={type === 'MySQL' ? '请选择字符集' : '当前类型不适用'}
             />
+          </Form.Item>
+          <Form.Item
+            name="color"
+            label="环境标识色"
+            className="connection-dialog__color"
+            extra="侧边树、页签、工作区与状态栏将使用该颜色标识当前环境"
+          >
+            <Select options={colorSelectOptions} />
           </Form.Item>
         </div>
       </Form>

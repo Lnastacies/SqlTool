@@ -1,6 +1,10 @@
-import React, { useRef } from 'react'
+import React, { useEffect, useRef } from 'react'
 import { Tabs } from 'antd'
 import DatabaseOutlined from '@ant-design/icons/DatabaseOutlined'
+import {
+  connectionEnvStyle,
+  normalizeConnectionColor,
+} from '../features/connections/connectionEnvColor'
 import ObjectsWorkspacePane from './ObjectsWorkspacePane'
 import type {
   DatabaseObjectCategory,
@@ -188,6 +192,31 @@ export default function WorkspaceHost({
     objectCategory,
   )
 
+  /**
+   * 环境标识色来源：页签/工作区按各自所属连接取色，
+   * 顶部高亮与状态栏统一使用「当前激活上下文」的颜色。
+   */
+  const objectsEnvColor = normalizeConnectionColor(
+    (selectedDatabase?.connId
+      ? connections.get(selectedDatabase.connId)
+      : selectedConnection)?.color,
+  )
+  const activeDocument = documents.find(item => item.id === activeDocumentId)
+  const activeEnvColor = surface === 'objects'
+    ? objectsEnvColor
+    : normalizeConnectionColor(
+      activeDocument ? connections.get(activeDocument.connId)?.color : undefined,
+    )
+
+  // 关键节点日志：环境标识色切换时记录，便于排查“颜色没跟着环境走”的问题
+  useEffect(() => {
+    void writeWorkspaceLog(
+      'info',
+      `工作区环境标识色已应用: 表面=${surface}, 颜色=${activeEnvColor || '默认'}`,
+      'WorkspaceEnv',
+    )
+  }, [activeEnvColor, surface])
+
   const handleActivate = useStableEvent((tabId: string) => {
     if (tabId === OBJECTS_TAB_ID) {
       void writeWorkspaceLog(
@@ -230,7 +259,13 @@ export default function WorkspaceHost({
   })
 
   return (
-    <main className="sqltool-center-panel" ref={containerRef}>
+    <main
+      className={`sqltool-center-panel${
+        activeEnvColor ? ' sqltool-center-panel--env' : ''
+      }`}
+      style={connectionEnvStyle(activeEnvColor)}
+      ref={containerRef}
+    >
       <Tabs
         activeKey={activeTabId}
         onChange={handleActivate}
@@ -250,13 +285,21 @@ export default function WorkspaceHost({
             closable: false,
             forceRender: true,
             label: (
-              <span className="workspace-tab-label" title={objectsTabTitle}>
+              <span
+                className="workspace-tab-label"
+                title={objectsTabTitle}
+                style={connectionEnvStyle(objectsEnvColor)}
+              >
+                {objectsEnvColor && (
+                  <span className="workspace-tab-env" aria-hidden />
+                )}
                 <DatabaseOutlined />
                 <span>{objectsTabTitle}</span>
               </span>
             ),
             children: (
               <ObjectsWorkspacePane
+                envColor={objectsEnvColor}
                 selectedConnection={selectedConnection}
                 selectedDatabase={selectedDatabase}
                 connectionDatabases={connectionDatabases}
@@ -289,11 +332,21 @@ export default function WorkspaceHost({
           },
           ...documents.map(document => {
             const title = getDocumentTabTitle(document)
+            const documentEnvColor = normalizeConnectionColor(
+              connections.get(document.connId)?.color,
+            )
             return {
               key: document.id,
               forceRender: true,
               label: (
-                <span className="workspace-tab-label" title={title}>
+                <span
+                  className="workspace-tab-label"
+                  title={title}
+                  style={connectionEnvStyle(documentEnvColor)}
+                >
+                  {documentEnvColor && (
+                    <span className="workspace-tab-env" aria-hidden />
+                  )}
                   {getDocumentIcon(document)}
                   <span>{title}</span>
                   {document.dirty && <span className="workspace-tab-dirty">*</span>}
@@ -314,6 +367,7 @@ export default function WorkspaceHost({
               ) : document.kind === 'data' ? (
                 <DataWorkspacePane
                   document={document}
+                  envColor={documentEnvColor}
                   onLoadData={stableLoadData}
                   onCommitData={stableCommitData}
                   onDirtyData={stableDirtyData}
