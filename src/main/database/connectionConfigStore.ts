@@ -12,6 +12,14 @@ import type {
 } from './connectionConfigTypes'
 import { ConnectionCredentialCipher } from './connectionCredentialCipher'
 
+/**
+ * 连接配置目录只包含普通 JSON 数据，用 JSON 深拷贝替代 structuredClone。
+ * Electron 22（Windows 7 兼容运行时）使用 Node 16，没有全局 structuredClone。
+ */
+function cloneCatalog(catalog: ConnectionCatalog): ConnectionCatalog {
+  return JSON.parse(JSON.stringify(catalog)) as ConnectionCatalog
+}
+
 export class ConnectionConfigStore {
   private catalog: ConnectionCatalog = { connections: [], groups: [] }
   private readonly filePath: string
@@ -28,7 +36,7 @@ export class ConnectionConfigStore {
   }
 
   getCatalog(): ConnectionCatalog {
-    return structuredClone(this.catalog)
+    return cloneCatalog(this.catalog)
   }
 
   getConnection(id: string): ConnectionData | undefined {
@@ -147,7 +155,7 @@ export class ConnectionConfigStore {
     try {
       fs.writeFileSync(tempFile, JSON.stringify(output, null, 2), 'utf8')
       fs.renameSync(tempFile, this.filePath)
-      this.catalog = structuredClone(catalog)
+      this.catalog = cloneCatalog(catalog)
       logger.info(
         'ConnectionConfig',
         `${action}完成: 目标=${targetId || '全部'}, 连接=${output.connections.length}, 分组=${output.groups.length}`,

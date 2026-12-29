@@ -35,6 +35,17 @@ let databaseToolService: DatabaseToolService
 let shutdownStarted = false
 let allowWindowClose = false
 
+// Windows 7 32 位环境下 Chromium 沙箱会导致渲染进程 launch-failed，
+// 仅对 32 位 Win7 关闭沙箱，64 位安装包保持原有安全配置。
+const os = require('os')
+const win7Ia32SandboxDisabled =
+  process.platform === 'win32' &&
+  process.arch === 'ia32' &&
+  os.release().startsWith('6.1')
+if (win7Ia32SandboxDisabled) {
+  app.commandLine.appendSwitch('no-sandbox')
+}
+
 function backupProgressReporter(
   event: IpcMainInvokeEvent,
 ): DatabaseBackupProgressReporter {
@@ -158,6 +169,12 @@ async function createWindow() {
 
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
+  const systemVersion =
+    typeof process.getSystemVersion === 'function' ? process.getSystemVersion() : ''
+  logger.info(
+    'Main',
+    `运行环境: electron=${process.versions.electron}, chrome=${process.versions.chrome}, node=${process.versions.node}, arch=${process.arch}, systemVersion=${systemVersion}, osRelease=${os.release()}, noSandbox=${win7Ia32SandboxDisabled}`,
+  )
   logger.info('Main', '已关闭默认应用菜单，使用页面命令菜单')
   logger.info('Main', '初始化管理器...')
 

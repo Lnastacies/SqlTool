@@ -82,12 +82,16 @@ function findUnpackedExe(outDir, arch) {
 
 // 执行全部产物校验
 // outDirOverride 仅用于测试时指定输出目录，正常流程从 package.json 读取
+// archs 可选；只校验指定架构，默认校验 x64 + ia32
 // 返回 { ok, checks, artifacts: { installers, updateYmls, appExes, installer, latestYml, appExe } }
-function verifyArtifacts(projectRoot, version, outDirOverride) {
+function verifyArtifacts(projectRoot, version, outDirOverride, archs) {
   const pkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf-8'))
   const outDir = outDirOverride
     ? path.resolve(projectRoot, outDirOverride)
     : path.resolve(projectRoot, pkg.build?.directories?.output || 'out')
+  const targets = archs && archs.length > 0
+    ? ARCH_TARGETS.filter(target => archs.includes(target.arch))
+    : ARCH_TARGETS
 
   const checks = []
   const artifacts = {
@@ -100,7 +104,7 @@ function verifyArtifacts(projectRoot, version, outDirOverride) {
     appExe: '',
   }
 
-  for (const target of ARCH_TARGETS) {
+  for (const target of targets) {
     // 校验 1：更新清单版本
     const latest = readLatestYmlVersion(outDir, target.updateFileName)
     checks.push({

@@ -11,10 +11,25 @@ const outRoot = path.resolve(projectRoot, 'out')
 const pkg = JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf-8'))
 const version = pkg.version
 
+// Electron 22 是最后一个支持 Windows 7/8/8.1 的大版本；32 位包固定使用该运行时。
+// 64 位包继续保持当前 Electron 28，不受 Win7 兼容改造影响。
+const WIN7_ELECTRON_VERSION = '22.3.27'
+const MODERN_ELECTRON_VERSION = '28.3.3'
+
 // 需要产出的架构；updateFileName 为汇总到 out 根目录后的更新清单文件名
 const ARCH_TARGETS = [
-  { arch: 'x64', label: '64 位', updateFileName: 'latest.yml' },
-  { arch: 'ia32', label: '32 位', updateFileName: 'latest-ia32.yml' },
+  {
+    arch: 'x64',
+    label: '64 位',
+    electronVersion: MODERN_ELECTRON_VERSION,
+    updateFileName: 'latest.yml',
+  },
+  {
+    arch: 'ia32',
+    label: '32 位（Win7 兼容）',
+    electronVersion: WIN7_ELECTRON_VERSION,
+    updateFileName: 'latest-ia32.yml',
+  },
 ]
 
 function log(message) {
@@ -55,9 +70,11 @@ function buildArch(target) {
   cleanOutputDir(outputDir)
   fs.mkdirSync(outputDir, { recursive: true })
 
-  log(`开始打包 ${target.label} (${target.arch})，输出目录=${outputDir}`)
+  log(
+    `开始打包 ${target.label} (${target.arch})，Electron=${target.electronVersion}，输出目录=${outputDir}`,
+  )
   execSync(
-    `npx electron-builder --win --${target.arch} --publish never --config.directories.output="${outputDir}"`,
+    `npx electron-builder --win --${target.arch} --publish never --config.directories.output="${outputDir}" --config.electronVersion=${target.electronVersion}`,
     {
       cwd: projectRoot,
       stdio: 'inherit',
@@ -91,7 +108,9 @@ function buildArch(target) {
 }
 
 try {
-  log(`版本=${version}，架构=${ARCH_TARGETS.map(item => item.arch).join(' + ')}`)
+  log(
+    `版本=${version}，架构=${ARCH_TARGETS.map(item => `${item.arch}(Electron ${item.electronVersion})`).join(' + ')}`,
+  )
   log('统一构建主进程与渲染层')
   execSync('npm run build', { cwd: projectRoot, stdio: 'inherit' })
 
