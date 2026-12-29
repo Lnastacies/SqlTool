@@ -126,7 +126,9 @@ export function confirmDatabaseDeletion(
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error)
         writeActionLog('error', '删除数据库失败', context, `原因=${detail}`)
-        throw error
+        // 失败必须显式提示：原先只 throw，Modal 既不关闭也不展示原因，
+        // 界面上等同「点了没反应」。这里提示原因并结束 onOk，让弹窗关闭可重新操作。
+        message.error(`删除数据库失败: ${detail}`)
       }
     },
     onCancel: () => writeActionLog('info', '取消删除数据库', context),
