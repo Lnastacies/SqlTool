@@ -188,7 +188,7 @@ app.whenReady().then(async () => {
     return {
       name: pkg.name,
       productName: pkg.build?.productName || pkg.name || 'SQLTool',
-      version: app.getVersion() || pkg.version || '2.0.1',
+      version: app.getVersion() || pkg.version || '2.0.5',
       description: pkg.description || '',
       author: author.name || '',
       authorEmail: author.email || '',

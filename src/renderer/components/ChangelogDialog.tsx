@@ -16,6 +16,41 @@ interface ChangelogDialogProps {
 // 版本更新记录数据（最新版本排在最前）
 const CHANGELOG_VERSIONS: ChangelogItem[] = [
   {
+    version: 'v2.0.5',
+    date: '2026-12-28',
+    changes: [
+      '新增：连接环境标识色扩展到左侧连接树、工作区标题栏、查询与数据工具条、页签及状态栏，降低生产环境误操作风险',
+      '优化：连接下拉项增加环境色圆点，切换连接时可直接识别当前环境',
+    ],
+  },
+  {
+    version: 'v2.0.4',
+    date: '2026-12-26',
+    changes: [
+      '优化：MySQL 元数据与连通性查询统一使用文本协议，避免部分环境预处理协议挂起',
+      '修复：SQL 执行增加语句超时兜底，长时间无响应时及时结束等待并提示',
+    ],
+  },
+  {
+    version: 'v2.0.3',
+    date: '2026-12-26',
+    changes: [
+      '新增：32 位安装包改用支持 Windows 7 的 Electron 22.3.27，64 位版本继续使用 Electron 28',
+      '修复：Windows 7 32 位环境渲染进程启动失败，仅在该环境启用兼容启动参数',
+      '修复：连接配置深拷贝改用兼容 Node 16 的实现，避免 Win7 运行时缺少 structuredClone',
+      '优化：启动日志输出 Electron、Chromium、Node、架构与系统版本，便于排查兼容问题',
+    ],
+  },
+  {
+    version: 'v2.0.2',
+    date: '2026-12-26',
+    changes: [
+      '修复：统一应用日志目录与文件命名，排查问题时可直接按时间定位最新日志',
+      '修复：删除数据库失败时展示数据库返回的具体原因，不再统一提示权限不足',
+      '修复：连接超时增加兜底处理，连接异常时及时结束等待并提示重试',
+    ],
+  },
+  {
     version: 'v2.0.1',
     date: '2026-12-14',
     changes: [
@@ -234,7 +269,7 @@ const CHANGELOG_VERSIONS: ChangelogItem[] = [
 ]
 
 // 兜底版本号（IPC 获取失败时使用），需与 package.json 版本保持一致
-const FALLBACK_VERSION = 'v2.0.1'
+const FALLBACK_VERSION = 'v2.0.5'
 
 function ChangelogDialog({ open, currentVersion, onClose }: ChangelogDialogProps) {
   // 运行时版本号：优先使用外部传入，否则从主进程拉取 package.json 版本
