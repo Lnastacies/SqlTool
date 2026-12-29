@@ -1,7 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
-
-const { app } = require('electron')
+import { resolveFallbackLogDir, resolveLogDir, tryPrepareLogDir } from './logging/logDirResolver'
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 
@@ -22,50 +21,81 @@ export interface LogEntry {
 
 /**
  * 获取默认日志目录。
- * 打包后 __dirname 位于 app.asar（只读虚拟文件）内，mkdir 会抛 ENOTDIR，
- * 因此打包环境写入 userData/logs；开发与纯 Node 测试脚本保持项目 logs 目录。
+ * 统一放在应用目录下的 logs：打包版为 exe 所在安装目录，开发运行为项目根目录；
+ * 目录不可写时降级到 userData/logs，降级原因由 Logger 写入日志首条记录。
  */
-function getDefaultLogDir(): string {
-  try {
-    // 纯 Node 环境下 require('electron') 返回字符串，app 为 undefined，直接走回退
-    if (app && (app as { isPackaged?: boolean }).isPackaged) {
-      return path.join(app.getPath('userData'), 'logs')
-    }
-  } catch {
-    // app 未就绪等异常场景统一回退，绝不让日志模块影响启动
-  }
-  return path.join(__dirname, '../../logs')
-}
-
 export class Logger {
   private config: LogConfig
-  private currentFile: string
+  private currentFile = ''
   private currentSize: number = 0
   private logDirReady = false
+  /** 目录尚未解析（默认目录依赖 Electron app，延迟到首次写入时解析） */
+  private pendingLogDir = false
+  /** 降级提示：在首次写日志时作为首条记录落盘，避免降级过程不可见 */
+  private degradedNotice = ''
 
   constructor(config?: Partial<LogConfig>) {
+    this.pendingLogDir = !config?.logDir
     this.config = {
       logLevel: config?.logLevel || 'info',
       maxFileSize: config?.maxFileSize || 10 * 1024 * 1024,
       maxFiles: config?.maxFiles || 10,
-      logDir: config?.logDir || getDefaultLogDir()
+      logDir: config?.logDir || ''
     }
+    if (!this.pendingLogDir) {
+      this.resetCurrentFile()
+    }
+  }
 
+  private resetCurrentFile(): void {
     this.currentFile = this.getLogFileName()
     this.currentSize = this.getCurrentFileSize()
   }
 
   private ensureLogDir(): void {
     if (this.logDirReady) return
-    try {
-      if (!fs.existsSync(this.config.logDir)) {
-        fs.mkdirSync(this.config.logDir, { recursive: true })
+
+    if (this.pendingLogDir) {
+      const resolution = resolveLogDir()
+      this.pendingLogDir = false
+      this.config.logDir = resolution.logDir
+      if (resolution.degradedReason && resolution.degradedFrom) {
+        this.degradedNotice = `日志目录已降级: 原目录=${resolution.degradedFrom}`
+          + `, 原因=${resolution.degradedReason}, 当前目录=${resolution.logDir}`
       }
-      this.logDirReady = true
-    } catch (err) {
-      // 目录创建失败时静默降级为仅控制台输出，避免日志模块导致应用启动崩溃
-      console.error(`[Logger] 日志目录不可用，已降级为控制台输出: ${this.config.logDir}`, err)
+      this.resetCurrentFile()
     }
+
+    const primaryError = tryPrepareLogDir(this.config.logDir)
+    if (!primaryError) {
+      this.logDirReady = true
+      this.writeDegradedNotice()
+      return
+    }
+
+    // 首选目录（应用目录）不可写：降级到 userData/logs 并保留降级说明
+    const fallback = resolveFallbackLogDir()
+    if (fallback && !tryPrepareLogDir(fallback)) {
+      console.error(`[Logger] 日志目录不可写(${primaryError})，已降级到: ${fallback}`)
+      this.degradedNotice = `日志目录已降级: 原目录=${this.config.logDir}`
+        + `, 原因=${primaryError}, 当前目录=${fallback}`
+      this.config.logDir = fallback
+      this.resetCurrentFile()
+      this.logDirReady = true
+      this.writeDegradedNotice()
+      return
+    }
+
+    // 目录创建失败时降级为仅控制台输出，避免日志模块导致应用启动崩溃
+    console.error(`[Logger] 日志目录不可用，已降级为控制台输出: ${this.config.logDir}`, primaryError)
+  }
+
+  /** 降级发生时把原因写成首条日志，便于后续排查“日志为什么不在安装目录” */
+  private writeDegradedNotice(): void {
+    if (!this.degradedNotice) return
+    const notice = this.degradedNotice
+    this.degradedNotice = ''
+    this.log('warn', 'Logger', notice)
   }
 
   private getLogFileName(): string {
@@ -193,6 +223,7 @@ export class Logger {
   }
 
   getLogFiles(): string[] {
+    this.ensureLogDir()
     // 目录可能尚未创建（延迟初始化），读取前判空
     if (!fs.existsSync(this.config.logDir)) return []
     return fs.readdirSync(this.config.logDir)
@@ -201,6 +232,7 @@ export class Logger {
   }
 
   getLogContent(fileName: string): string {
+    this.ensureLogDir()
     const filePath = path.join(this.config.logDir, fileName)
     if (fs.existsSync(filePath)) {
       return fs.readFileSync(filePath, 'utf-8')
