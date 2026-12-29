@@ -14,6 +14,11 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { logger } from '../logger'
 import { isConnectionLostError } from '../errors'
+import {
+  describeConnectFailure,
+  resolveConnectTimeoutMs,
+  withConnectTimeout,
+} from './connectGuard'
 import { ConnectionConfigStore } from './connectionConfigStore'
 import {
   CreateDatabaseResult,
@@ -247,20 +252,30 @@ export class ConnectionManager {
   async testConnection(draft: ConnectionDraft): Promise<{ success: boolean; message: string }> {
     const connData: ConnectionData = { ...draft, id: 'connection-test' }
     const startTime = Date.now()
-    logger.info('ConnectionManager', `开始测试连接: ${connData.name} (${connData.type})`)
+    const timeoutMs = resolveConnectTimeoutMs(connData.timeout)
+    logger.info('ConnectionManager', `开始测试连接: ${connData.name} (${connData.type}), 超时上限=${timeoutMs}ms`)
     logger.debug('ConnectionManager', `连接参数: ${connData.host}:${connData.port}, 数据库: ${connData.database || '无'}, 用户: ${connData.username}`)
     
     try {
       const adapter = getAdapter(connData.type)
       logger.debug('ConnectionManager', `使用适配器: ${connData.type}Adapter`)
-      const success = await adapter.testConnection(connData)
+      // 硬超时兜底：驱动可能在握手阶段永久挂起，不能让界面一直停在“连接中”
+      const outcome = await withConnectTimeout(
+        adapter.testConnection(connData),
+        timeoutMs,
+      )
       const duration = Date.now() - startTime
-      logger.info('ConnectionManager', `测试连接完成: ${connData.name}, 结果: ${success ? '成功' : '失败'}, 耗时: ${duration}ms`)
-      return { success, message: success ? '连接成功' : '连接失败' }
+      // 驱动返回的是原始报错，这里统一转成可落地排查的中文提示
+      const message = outcome.success
+        ? '连接成功'
+        : describeConnectFailure({ message: outcome.message }, connData)
+      logger.info('ConnectionManager', `测试连接完成: ${connData.name}, 结果: ${message}, 耗时: ${duration}ms`)
+      return { success: outcome.success, message }
     } catch (error: any) {
       const duration = Date.now() - startTime
-      logger.error('ConnectionManager', `测试连接失败: ${connData.name}, 错误: ${error.message}, 耗时: ${duration}ms`, error)
-      return { success: false, message: error.message }
+      const message = describeConnectFailure(error, connData)
+      logger.error('ConnectionManager', `测试连接失败: ${connData.name}, 错误: ${message}, 耗时: ${duration}ms`, error)
+      return { success: false, message }
     }
   }
 
@@ -316,7 +331,26 @@ export class ConnectionManager {
       }
       const adapter = getAdapter(connData.type)
       logger.debug('ConnectionManager', `使用适配器: ${connData.type}Adapter`)
-      const connection = await adapter.connect(connData)
+      const timeoutMs = resolveConnectTimeoutMs(connData.timeout)
+      logger.info('ConnectionManager', `建连超时保护: 连接=${connData.name}, 上限=${timeoutMs}ms`)
+      const connection = await withConnectTimeout(
+        adapter.connect(connData),
+        timeoutMs,
+        lateConnection => {
+          // 超时之后才建连成功的会话没有使用者，必须立即释放，避免连接泄漏
+          logger.warn(
+            'ConnectionManager',
+            `超时后连接才建立，立即释放: ${connData.name}, ID: ${connData.id}`,
+          )
+          // close() 允许同步实现，统一包一层 Promise 再吞掉释放异常
+          void Promise.resolve(adapter.close(lateConnection)).catch((closeError: unknown) => {
+            logger.warn(
+              'ConnectionManager',
+              `释放超时连接失败(已忽略): ${(closeError as Error)?.message || String(closeError)}`,
+            )
+          })
+        },
+      )
       const duration = Date.now() - startTime
 
       this.connections.set(connData.id, {
@@ -331,8 +365,9 @@ export class ConnectionManager {
       return { success: true, message: '连接成功' }
     } catch (error: any) {
       const duration = Date.now() - startTime
-      logger.error('ConnectionManager', `连接建立失败: ${connData.name}, 错误: ${error.message}, 耗时: ${duration}ms`, error)
-      return { success: false, message: error.message }
+      const message = describeConnectFailure(error, connData)
+      logger.error('ConnectionManager', `连接建立失败: ${connData.name}, 错误: ${message}, 耗时: ${duration}ms`, error)
+      return { success: false, message }
     }
   }
 

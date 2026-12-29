@@ -28,7 +28,10 @@ interface ConnectionDialogProps {
   defaultGroupId?: string
   groups: ConnectionGroup[]
   onClose: () => void
-  onSave: (draft: ConnectionDraft, connectAfterSave: boolean) => Promise<void>
+  onSave: (
+    draft: ConnectionDraft,
+    connectAfterSave: boolean,
+  ) => Promise<{ success: boolean; message?: string }>
   onTest: (
     draft: ConnectionDraft,
   ) => Promise<{ success: boolean; message: string }>
@@ -107,7 +110,13 @@ function ConnectionDialog({
     try {
       const draft = await readDraft()
       setSaving(true)
-      await onSave(draft, connectAfterSave)
+      const outcome = await onSave(draft, connectAfterSave)
+      // 保存成功但“保存并连接”失败：保留对话框便于修正后重试，
+      // 具体的失败原因已由上层统一弹出，这里只说明配置已落库
+      if (outcome && outcome.success === false) {
+        message.warning('连接配置已保存，但连接失败，请修正后重试')
+        return
+      }
       message.success(editing ? '连接已更新' : '连接已保存')
       onClose()
     } catch (error) {

@@ -10,6 +10,12 @@ import {
   type CreateDatabaseOptions,
 } from './databaseCreation'
 
+import {
+  QueryTimeoutError,
+  describeSqlType,
+  withQueryTimeout,
+} from './connectGuard'
+
 export interface ConnectionData {
   id: string
   name: string
@@ -101,6 +107,22 @@ function connectionTimeoutMs(timeoutSeconds?: number): number {
 }
 
 /**
+ * MySQL 语句级超时：预处理/元数据 SQL 一旦无响应，
+ * 该连接的命令队列会被永久堵死（后续 SQL、心跳全部排队），
+ * 因此按此超时跳过并释放连接，只记录日志，不影响其它操作。
+ */
+const MYSQL_QUERY_TIMEOUT_MS = 30_000
+
+/**
+ * 测试连接结果：失败时带上驱动原始报错（如 1045 权限不足），
+ * 便于界面直接展示可排查的原因，而不是只能提示笼统的“连接失败”。
+ */
+export interface TestConnectionResult {
+  success: boolean
+  message: string
+}
+
+/**
  * 生成 MySQL 连接的日志标识。PromiseConnection 与 BaseConnection 的配置位置不同，
  * 这里统一从底层对象取 host:port，避免在关闭路径里丢失上下文信息。
  */
@@ -160,7 +182,7 @@ function mapMySqlFields(rows: any[]): TableMetadata['fields'] {
 
 export abstract class DatabaseAdapter {
   abstract connect(connData: ConnectionData): Promise<any>
-  abstract testConnection(connData: ConnectionData): Promise<boolean>
+  abstract testConnection(connData: ConnectionData): Promise<TestConnectionResult>
   abstract getDatabases(connection: any): Promise<string[]>
   async getDatabaseSummaries(connection: any): Promise<DatabaseSummary[]> {
     const databases = await this.getDatabases(connection)
@@ -209,6 +231,48 @@ export abstract class DatabaseAdapter {
 }
 
 export class MySQLAdapter extends DatabaseAdapter {
+  /**
+   * MySQL 元数据/连通性 SQL 统一走文本协议（COM_QUERY）。
+   *
+   * 部分服务端或数据库代理对预处理协议（COM_STMT_PREPARE）不回包：
+   * 连接与认证正常、文本查询正常，但第一条预处理语句永久挂起，
+   * 表现为“能连上却一直转圈”（如 192.18.22.96 环境）。
+   * 因此元数据读取不再依赖预处理，参数用 mysql2 的转义格式化拼进文本 SQL，
+   * 仍是安全的参数转义，只是换了协议；用户 SQL 的参数绑定仍在 executeSQL 中用预处理。
+   */
+  private async runTextQuery(
+    connection: mysql.Connection,
+    sql: string,
+    parameters: unknown[] = [],
+    database = '',
+  ): Promise<any> {
+    const text = parameters.length > 0
+      ? mysql.format(sql, parameters as any[])
+      : sql
+    logger.debug(
+      'MySQLAdapter',
+      `SQL执行协议: 文本协议, 参数数=${parameters.length}, SQL预览: ${text.trim().slice(0, 80)}`,
+    )
+    try {
+      return await withQueryTimeout(
+        connection.query(text) as Promise<any>,
+        MYSQL_QUERY_TIMEOUT_MS,
+      )
+    } catch (error) {
+      if (error instanceof QueryTimeoutError) {
+        // 语句挂起后该连接的命令队列不可恢复，必须释放底层 socket 让上层重连
+        logger.error(
+          'MySQLAdapter',
+          `元数据 SQL 无响应，已按超时跳过: 语句类型=${describeSqlType(sql)}, `
+            + `目标库=${database || '未指定'}, 耗时=${MYSQL_QUERY_TIMEOUT_MS}ms, `
+            + `SQL预览=${text.trim().slice(0, 80)}`,
+        )
+        await this.close(connection).catch(() => undefined)
+      }
+      throw error
+    }
+  }
+
   private readObjectNames(
     rows: unknown,
     database: string,
@@ -278,17 +342,19 @@ export class MySQLAdapter extends DatabaseAdapter {
     }
   }
 
-  async testConnection(connData: ConnectionData): Promise<boolean> {
+  async testConnection(connData: ConnectionData): Promise<TestConnectionResult> {
     let conn: mysql.Connection | null = null
     try {
       conn = await this.connect(connData)
-      await conn.execute('SELECT 1')
-      return true
-    } catch {
-      return false
+      // 走文本协议：该环境可能不支持预处理协议，用预处理校验会一直挂起
+      await this.runTextQuery(conn, 'SELECT 1')
+      return { success: true, message: '连接成功' }
+    } catch (error) {
+      // 保留驱动原始报错（如 Host is not allowed / Access denied），供界面提示
+      return { success: false, message: (error as Error)?.message || '连接失败' }
     } finally {
       // 复用统一关闭语义：连接已断开时 close() 内部会降级并吞掉异常，
-      // 避免 finally 抛错覆盖上面的 return false
+      // 避免 finally 抛错覆盖上面的失败返回
       if (conn) await this.close(conn).catch(() => undefined)
     }
   }
@@ -352,7 +418,7 @@ export class MySQLAdapter extends DatabaseAdapter {
   }
 
   async getDatabases(connection: mysql.Connection): Promise<string[]> {
-    const [rows] = await connection.execute('SHOW DATABASES')
+    const [rows] = await this.runTextQuery(connection, 'SHOW DATABASES')
     return (rows as any[]).map((row: any) => row.Database || row[0])
   }
 
@@ -360,7 +426,7 @@ export class MySQLAdapter extends DatabaseAdapter {
     connection: mysql.Connection,
   ): Promise<DatabaseSummary[]> {
     try {
-      const [rows] = await connection.execute(`
+      const [rows] = await this.runTextQuery(connection, `
         SELECT s.SCHEMA_NAME AS database_name,
                s.DEFAULT_CHARACTER_SET_NAME AS charset_name,
                s.DEFAULT_COLLATION_NAME AS collation_name,
@@ -412,12 +478,14 @@ export class MySQLAdapter extends DatabaseAdapter {
   }
 
   async getTables(connection: mysql.Connection, database: string): Promise<string[]> {
-    const [rows] = await connection.execute(
+    const [rows] = await this.runTextQuery(
+      connection,
       `SELECT TABLE_NAME AS object_name
        FROM information_schema.TABLES
        WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'
        ORDER BY TABLE_NAME`,
       [database],
+      database,
     )
     return this.readObjectNames(rows, database, '表')
   }
@@ -426,7 +494,8 @@ export class MySQLAdapter extends DatabaseAdapter {
     connection: mysql.Connection,
     database: string,
   ): Promise<TableSummary[]> {
-    const [rows] = await connection.execute(
+    const [rows] = await this.runTextQuery(
+      connection,
       `SELECT TABLE_NAME AS table_name,
               TABLE_ROWS AS row_count,
               DATA_LENGTH + INDEX_LENGTH AS size_bytes,
@@ -439,6 +508,7 @@ export class MySQLAdapter extends DatabaseAdapter {
        WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'
        ORDER BY TABLE_NAME`,
       [database],
+      database,
     )
     const summaries = (rows as Record<string, unknown>[]).map(row => ({
       name: String(row.table_name || ''),
@@ -460,45 +530,53 @@ export class MySQLAdapter extends DatabaseAdapter {
   }
 
   async getViews(connection: mysql.Connection, database: string): Promise<string[]> {
-    const [rows] = await connection.execute(
+    const [rows] = await this.runTextQuery(
+      connection,
       `SELECT TABLE_NAME AS object_name
        FROM information_schema.VIEWS
        WHERE TABLE_SCHEMA = ?
        ORDER BY TABLE_NAME`,
       [database],
+      database,
     )
     return this.readObjectNames(rows, database, '视图')
   }
 
   async getProcedures(connection: mysql.Connection, database: string): Promise<string[]> {
-    const [rows] = await connection.execute(
+    const [rows] = await this.runTextQuery(
+      connection,
       `SELECT ROUTINE_NAME AS object_name
        FROM information_schema.ROUTINES
        WHERE ROUTINE_SCHEMA = ? AND ROUTINE_TYPE = 'PROCEDURE'
        ORDER BY ROUTINE_NAME`,
       [database],
+      database,
     )
     return this.readObjectNames(rows, database, '存储过程')
   }
 
   async getFunctions(connection: mysql.Connection, database: string): Promise<string[]> {
-    const [rows] = await connection.execute(
+    const [rows] = await this.runTextQuery(
+      connection,
       `SELECT ROUTINE_NAME AS object_name
        FROM information_schema.ROUTINES
        WHERE ROUTINE_SCHEMA = ? AND ROUTINE_TYPE = 'FUNCTION'
        ORDER BY ROUTINE_NAME`,
       [database],
+      database,
     )
     return this.readObjectNames(rows, database, '函数')
   }
 
   async getEvents(connection: mysql.Connection, database: string): Promise<string[]> {
-    const [rows] = await connection.execute(
+    const [rows] = await this.runTextQuery(
+      connection,
       `SELECT EVENT_NAME AS object_name
        FROM information_schema.EVENTS
        WHERE EVENT_SCHEMA = ?
        ORDER BY EVENT_NAME`,
       [database],
+      database,
     )
     return this.readObjectNames(rows, database, '事件')
   }
@@ -509,13 +587,15 @@ export class MySQLAdapter extends DatabaseAdapter {
     database: string,
     tableName: string,
   ): Promise<TableMetadata['fields']> {
-    const [fields] = await connection.execute(
+    const [fields] = await this.runTextQuery(
+      connection,
       `SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT,
               COLUMN_KEY, EXTRA, COLUMN_COMMENT, DATA_TYPE
        FROM information_schema.COLUMNS
        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
        ORDER BY ORDINAL_POSITION`,
       [database, tableName],
+      database,
     )
     return mapMySqlFields(fields as any[])
   }
@@ -528,20 +608,25 @@ export class MySQLAdapter extends DatabaseAdapter {
       ddl: ''
     }
 
-    const [fields] = await connection.execute(
+    const [fields] = await this.runTextQuery(
+      connection,
       `SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT,
               COLUMN_KEY, EXTRA, COLUMN_COMMENT, DATA_TYPE
        FROM information_schema.COLUMNS
        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
        ORDER BY ORDINAL_POSITION`,
       [database, tableName],
+      database,
     )
     metadata.fields = mapMySqlFields(fields as any[])
 
     const escapedDatabase = database.replace(/`/g, '``')
     const escapedTable = tableName.replace(/`/g, '``')
-    const [indexes] = await connection.execute(
+    const [indexes] = await this.runTextQuery(
+      connection,
       `SHOW INDEX FROM \`${escapedDatabase}\`.\`${escapedTable}\``,
+      [],
+      database,
     )
     const indexDict: { [key: string]: { name: string; type: string; fields: string[]; unique: boolean } } = {}
     for (const index of indexes as any[]) {
@@ -560,8 +645,11 @@ export class MySQLAdapter extends DatabaseAdapter {
     metadata.indexes = Object.values(indexDict)
     if (indexDict.PRIMARY) metadata.primary_key_name = 'PRIMARY'
 
-    const [createTable] = await connection.execute(
+    const [createTable] = await this.runTextQuery(
+      connection,
       `SHOW CREATE TABLE \`${escapedDatabase}\`.\`${escapedTable}\``,
+      [],
+      database,
     )
     if (createTable && (createTable as any[]).length > 0) {
       const row = (createTable as any[])[0]
@@ -573,7 +661,8 @@ export class MySQLAdapter extends DatabaseAdapter {
       )
     }
 
-    const [foreignKeys] = await connection.execute(
+    const [foreignKeys] = await this.runTextQuery(
+      connection,
       `SELECT CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME,
               REFERENCED_COLUMN_NAME
        FROM information_schema.KEY_COLUMN_USAGE
@@ -581,6 +670,7 @@ export class MySQLAdapter extends DatabaseAdapter {
          AND REFERENCED_TABLE_NAME IS NOT NULL
        ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION`,
       [database, tableName],
+      database,
     )
     const foreignKeyDict: Record<string, TableMetadata['foreign_keys'][number]> = {}
     for (const row of foreignKeys as any[]) {
@@ -624,9 +714,35 @@ export class MySQLAdapter extends DatabaseAdapter {
         'MySQLAdapter',
         `SQL执行协议: ${usePreparedProtocol ? '预处理协议' : '文本协议'}`,
       )
-      const [rows, fields] = usePreparedProtocol
-        ? await connection.execute(sql, parameters as any[])
-        : await connection.query(sql)
+      let rows: any
+      let fields: any
+      if (usePreparedProtocol) {
+        try {
+          // 预处理语句无响应时按语句级超时跳过，避免把该连接后续操作全部堵死
+          ;[rows, fields] = await withQueryTimeout(
+            connection.execute(sql, parameters as any[]),
+            MYSQL_QUERY_TIMEOUT_MS,
+          )
+        } catch (error) {
+          if (error instanceof QueryTimeoutError) {
+            logger.error(
+              'MySQLAdapter',
+              `预处理语句无响应，已按超时跳过: 语句类型=${describeSqlType(sql)}, `
+                + `目标库=${database || '未指定'}, 耗时=${MYSQL_QUERY_TIMEOUT_MS}ms, `
+                + `SQL预览=${sqlPreview}`,
+            )
+            // 该连接的命令队列已被堵死，释放 socket 后由上层重连
+            await this.close(connection).catch(() => undefined)
+            return {
+              success: false,
+              message: `预处理语句无响应（超过 ${Math.round(MYSQL_QUERY_TIMEOUT_MS / 1000)} 秒），已跳过并重置连接，请重试`,
+            }
+          }
+          throw error
+        }
+      } else {
+        ;[rows, fields] = await connection.query(sql)
+      }
       const executionTime = (Date.now() - start) / 1000
       
       if (fields && (fields as mysql.FieldPacket[]).length > 0) {
@@ -731,16 +847,16 @@ export class PostgreSQLAdapter extends DatabaseAdapter {
     }
   }
 
-  async testConnection(connData: ConnectionData): Promise<boolean> {
+  async testConnection(connData: ConnectionData): Promise<TestConnectionResult> {
     let client: pg.Client | null = null
     try {
       client = await this.connect(connData)
       await client.query('SELECT 1')
-      return true
-    } catch {
-      return false
+      return { success: true, message: '连接成功' }
+    } catch (error) {
+      return { success: false, message: (error as Error)?.message || '连接失败' }
     } finally {
-      // 同样复用统一关闭语义，确保连接超时/已断开时 return false 不被 end() 抛错覆盖
+      // 同样复用统一关闭语义，确保连接超时/已断开时不被 end() 抛错覆盖
       if (client) await this.close(client).catch(() => undefined)
     }
   }
@@ -1075,19 +1191,19 @@ export class SQLServerAdapter extends DatabaseAdapter {
     })
   }
 
-  async testConnection(connData: ConnectionData): Promise<boolean> {
+  async testConnection(connData: ConnectionData): Promise<TestConnectionResult> {
     let conn: Connection | null = null
     try {
       conn = await this.connect(connData)
-      return new Promise((resolve) => {
+      return new Promise<TestConnectionResult>((resolve) => {
         const request = new Request('SELECT 1', (err: any) => {
-          if (err) resolve(false)
-          else resolve(true)
+          if (err) resolve({ success: false, message: err.message || '连接失败' })
+          else resolve({ success: true, message: '连接成功' })
         })
         conn!.execSql(request)
       })
-    } catch {
-      return false
+    } catch (error) {
+      return { success: false, message: (error as Error)?.message || '连接失败' }
     } finally {
       if (conn) conn.close()
     }
@@ -1607,14 +1723,16 @@ export class SQLiteAdapter extends DatabaseAdapter {
     }
   }
 
-  async testConnection(connData: ConnectionData): Promise<boolean> {
+  async testConnection(connData: ConnectionData): Promise<TestConnectionResult> {
     let db: any = null
     try {
       db = await this.connect(connData)
       const result = db.exec('SELECT 1')
       return result.length > 0
-    } catch {
-      return false
+        ? { success: true, message: '连接成功' }
+        : { success: false, message: '连接失败：未返回可用结果集' }
+    } catch (error) {
+      return { success: false, message: (error as Error)?.message || '连接失败' }
     } finally {
       if (db) db.close()
     }

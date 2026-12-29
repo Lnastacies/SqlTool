@@ -153,6 +153,10 @@ import {
   type ConnectionTreeItem,
 } from './features/connections/connectionTree'
 import {
+  rendererConnectTimeoutMs,
+  withUiConnectTimeout,
+} from './features/connections/connectTimeout'
+import {
   buildDatabaseObjectTree,
   createEmptyDatabaseObjects,
   databaseBackupTreeKey,
@@ -896,6 +900,38 @@ function App() {
     }
   }
 
+  /**
+   * 建连失败后的界面复位：清掉「已连接」标记、数据库加载标记与“正在加载”占位节点，
+   * 避免失败后树和状态栏残留“连接中/已连接”的假象。
+   */
+  const resetConnectAttemptState = (connData: ConnectionData) => {
+    setActiveConnections(previous => {
+      if (!previous.has(connData.id)) return previous
+      const next = new Set(previous)
+      next.delete(connData.id)
+      return next
+    })
+    setConnectionDatabasesLoading(previous => {
+      if (!previous.has(connData.id)) return previous
+      const next = new Set(previous)
+      next.delete(connData.id)
+      return next
+    })
+    setTreeData(previous => updateConnectionTreeNode(
+      previous,
+      item => item.type === 'connection' && item.connId === connData.id,
+      item => ({
+        ...item,
+        children: item.children?.filter(child => child.type !== 'databaseLoading'),
+      }),
+    ))
+    setStatus(previous => (
+      previous.connection === `已连接: ${connData.name}`
+        ? { ...previous, connection: '未连接' }
+        : previous
+    ))
+  }
+
   const handleConnect = async (connData: ConnectionData) => {
     // 防抖去重：同一连接的并发触发（快速双击/重复展开）复用同一请求，
     // 避免后端重复建连与竞态覆盖
@@ -911,7 +947,11 @@ function App() {
     const request = (async (): Promise<{ success: boolean; message: string }> => {
     let result = { success: false, message: '' }
     try {
-      const ipcResult = await window.database.connect(connData.id)
+      // 主进程内部已有硬超时，这里再兜一层：IPC 无响应时也要让 loading 复位
+      const ipcResult = await withUiConnectTimeout(
+        window.database.connect(connData.id),
+        rendererConnectTimeoutMs(connData.timeout),
+      )
       if (ipcResult && ipcResult.success) {
         result = ipcResult.data || { success: true, message: '连接成功' }
       } else {
@@ -955,6 +995,8 @@ function App() {
         'ConnectionWorkspace',
         `数据库连接失败: 连接=${connData.id}, 类型=${connData.type}, 原因=${result.message || '未知错误'}`,
       )
+      // 失败即复位：清掉残留的已连接/加载中状态，让界面可以立即重试
+      resetConnectAttemptState(connData)
       message.error(result.message || '数据库连接失败')
     }
     return result
@@ -1840,7 +1882,7 @@ function App() {
   const saveConnection = async (
     draft: ConnectionDraft,
     connectAfterSave: boolean,
-  ) => {
+  ): Promise<{ success: boolean; message?: string }> => {
     const original = editingConnection
     const result = original
       ? await window.database.updateConnection(original.id, draft)
@@ -1872,9 +1914,15 @@ function App() {
     void window.logger.write(
       'info',
       'ConnectionWorkspace',
-      `${original ? '编辑' : '新建'}连接完成: 连接=${saved?.id || '未知'}, 分组=${draft.groupId || '未分组'}, 范围=${draft.type === 'SQLite' ? '文件数据库' : draft.database || '服务器级'}`,
+      `${original ? '编辑' : '新建'}连接完成: 连接=${saved?.id || '未知'}, 分组=${draft.groupId || '未分组'}, 范围=${draft.type === 'SQLite' ? '文件数据库' : draft.database || '服务器级'}, 环境色=${draft.color || '默认'}`,
     )
-    if (connectAfterSave && saved) await handleConnect(saved)
+    if (connectAfterSave && saved) {
+      // 保存成功后立即建连：把建连结果回传给对话框，
+      // 失败时保留对话框便于直接修正账号/主机后重试
+      const connectResult = await handleConnect(saved)
+      return { success: connectResult.success, message: connectResult.message }
+    }
+    return { success: true }
   }
 
   const disconnectConnection = async (connection: ConnectionData) => {
