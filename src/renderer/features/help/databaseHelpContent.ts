@@ -1,8 +1,10 @@
 import type { DatabaseType } from '../../types'
+import { BASIC_HELP_TOPICS } from './basicTopics'
 
 /** 帮助文档主题，各数据库统一使用同一套主题顺序，便于左侧导航保持一致 */
 export type HelpTopicId =
   | 'install'
+  | 'basic'
   | 'user'
   | 'grant'
   | 'config'
@@ -33,6 +35,7 @@ export interface DatabaseHelpDoc {
 
 export const HELP_TOPIC_LABELS: Record<HelpTopicId, string> = {
   install: '安装与配置参数',
+  basic: '基础对象操作',
   user: '用户管理',
   grant: '权限授权',
   config: '参数配置',
@@ -88,6 +91,7 @@ SHOW STATUS LIKE 'Uptime';`,
         },
       ],
     },
+    BASIC_HELP_TOPICS.MySQL,
     {
       id: 'user',
       title: '用户管理',
@@ -405,6 +409,7 @@ local   all       all                   peer`,
         },
       ],
     },
+    BASIC_HELP_TOPICS.PostgreSQL,
     {
       id: 'user',
       title: '用户管理',
@@ -697,6 +702,7 @@ SELECT @@SERVERNAME AS server_name, @@VERSION AS version, SERVERPROPERTY('Instan
         },
       ],
     },
+    BASIC_HELP_TOPICS['SQL Server'],
     {
       id: 'user',
       title: '用户管理',
@@ -965,6 +971,7 @@ PRAGMA journal_mode;`,
         },
       ],
     },
+    BASIC_HELP_TOPICS.SQLite,
     {
       id: 'user',
       title: '用户管理',
@@ -1161,6 +1168,7 @@ SHOW CREATE TABLE orders;`,
         },
       ],
     },
+    BASIC_HELP_TOPICS.TDSQL,
     {
       id: 'user',
       title: '用户管理',

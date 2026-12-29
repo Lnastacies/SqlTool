@@ -161,7 +161,7 @@ function DatabaseHelpDialog({ onClose }: DatabaseHelpDialogProps) {
         <div className="help-guide-header">
           <div className="help-guide-title">操作指南</div>
           <div className="help-guide-subtitle">
-            数据库常见操作与问题排查：按数据库类型查看安装配置、用户管理、权限授权与故障处理步骤
+            数据库常见操作与问题排查：按数据库类型查看建库建表、索引与联表查询、用户管理、权限授权与故障处理步骤
           </div>
           <div className="help-guide-search">
             <Input
